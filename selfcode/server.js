@@ -3404,7 +3404,11 @@ function containerBin(runtime) {
 // install はシェルスクリプトに埋め込まれるため、単一のコマンドラインで書くこと。
 const INSTALL_CMDS = {
   opencode:
-    'export PATH="$HOME/.opencode/bin:$PATH"; curl -fsSL https://opencode.ai/v2/install | bash; if [ "$(id -u)" = "0" ] && [ -f /root/.opencode/bin/opencode ]; then cp -f /root/.opencode/bin/opencode /usr/local/bin/opencode 2>/dev/null && chmod 755 /usr/local/bin/opencode 2>/dev/null || true; fi',
+    "export PATH=\"$HOME/.opencode/bin:$PATH\"; curl -fsSL https://opencode.ai/v2/install | bash; " +
+      "touch \"$HOME/.bashrc\"; grep -qF '.opencode/bin' \"$HOME/.bashrc\" || echo 'export PATH=\"$HOME/.opencode/bin:$PATH\"' >> \"$HOME/.bashrc\"; " +
+      "[ -n \"${BASH_VERSION:-}\" ] && . \"$HOME/.bashrc\" >/dev/null 2>&1 || true; " +
+      "if [ \"$(id -u)\" = \"0\" ] && [ -f /root/.opencode/bin/opencode ]; then cp -f /root/.opencode/bin/opencode /usr/local/bin/opencode 2>/dev/null && chmod 755 /usr/local/bin/opencode 2>/dev/null || true; fi; " +
+      "opencode --version",
   // freebuff / cline は npm グローバルインストール。npm / node が無い環境（LXD コンテナ等）でも
   // パッケージマネージャ（pacman / apt / apk / dnf / yum）から nodejs / npm を自動インストールしてから進める。
   // freebuff CLI は Node.js 18+ 必須のため、バージョンも確認する。
