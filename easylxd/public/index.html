@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<title>Easy LXD</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css">
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0f1117;--surface:#1a1d27;--surface2:#242837;--border:#2d3148;--text:#e1e4ed;--text2:#8b90a5;--accent:#5b8af5;--accent-hover:#4a77e0;--green:#3dd68c;--red:#f55b6a;--yellow:#f5c95b;--orange:#f59b5b;--radius:8px;--shadow:0 2px 8px rgba(0,0,0,.3)}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+a{color:var(--accent);text-decoration:none}
+.header{background:var(--surface);border-bottom:1px solid var(--border);padding:16px 24px;display:flex;align-items:center;gap:16px;position:sticky;top:0;z-index:100}
+.header h1{font-size:20px;font-weight:600}.header h1 .version{font-size:12px;font-weight:500;color:var(--text2);margin-left:6px;vertical-align:middle}.header .subtitle{color:var(--text2);font-size:14px}.header .actions{margin-left:auto;display:flex;gap:8px}
+.container{padding:24px}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border:none;border-radius:var(--radius);font-size:14px;font-weight:500;cursor:pointer;transition:all .15s}
+.btn:disabled{opacity:.5;cursor:not-allowed}.btn-primary{background:var(--accent);color:#fff}.btn-primary:hover:not(:disabled){background:var(--accent-hover)}
+.btn-danger{background:var(--red);color:#fff}.btn-danger:hover:not(:disabled){opacity:.85}
+.btn-ghost{background:transparent;color:var(--text2);border:1px solid var(--border)}.btn-ghost:hover:not(:disabled){background:var(--surface2);color:var(--text)}
+.btn-restore{background:rgba(56,189,248,.15);color:#38bdf8;border:1px solid rgba(56,189,248,.3)}.btn-restore:hover:not(:disabled){background:rgba(56,189,248,.25);border-color:rgba(56,189,248,.5)}
+.btn-allow{background:rgba(61,214,140,.15);color:var(--green);border:1px solid rgba(61,214,140,.3)}.btn-allow:hover:not(:disabled){background:rgba(61,214,140,.25);border-color:rgba(61,214,140,.5)}
+.btn-sm{padding:5px 10px;font-size:13px}.btn-icon{padding:6px 8px}
+.table-wrap{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+table{width:100%;border-collapse:collapse}
+th{background:var(--surface2);text-align:left;padding:12px 16px;font-size:13px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid var(--border)}
+td{padding:12px 16px;border-bottom:1px solid var(--border);font-size:15px;vertical-align:middle}
+tr:last-child td{border-bottom:none}tr:hover td{background:rgba(91,138,245,.04)}
+.badge{display:inline-block;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.3px}
+.badge-running{background:rgba(61,214,140,.15);color:var(--green)}.badge-stopped{background:rgba(245,91,106,.15);color:var(--red)}.badge-other{background:rgba(245,201,91,.15);color:var(--yellow)}
+.badmark{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:12px;font-size:11px;font-weight:600;letter-spacing:.3px;margin-left:4px}
+.badmark-on{background:rgba(61,214,140,.15);color:var(--green)}.badmark-off{background:rgba(139,144,165,.12);color:var(--text2)}
+.modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:200;justify-content:center;align-items:center}
+.modal-overlay.active{display:flex}
+.modal{background:var(--surface);border:1px solid var(--border);border-radius:12px;width:520px;max-width:90vw;max-height:85vh;overflow-y:auto;box-shadow:var(--shadow)}
+.modal-header{padding:20px 24px 0;display:flex;justify-content:space-between;align-items:center}.modal-header h2{font-size:18px}
+.modal-close{background:none;border:none;color:var(--text2);font-size:22px;cursor:pointer;padding:4px}.modal-close:hover{color:var(--text)}
+.modal-body{padding:20px 24px}.modal-footer{padding:16px 24px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px}
+.form-group{margin-bottom:16px}.form-group label{display:block;font-size:14px;font-weight:500;color:var(--text2);margin-bottom:6px}
+.form-group input,.form-group select{width:100%;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);font-size:15px}
+.form-group input:focus,.form-group select:focus{outline:none;border-color:var(--accent)}
+.spinner{display:inline-block;width:16px;height:16px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.toast{position:fixed;bottom:24px;right:24px;padding:12px 20px;border-radius:var(--radius);font-size:14px;font-weight:500;z-index:300;animation:slideUp .3s ease;max-width:400px;display:flex;align-items:center;gap:10px}
+.toast-success{background:var(--green);color:#000}.toast-error{background:var(--red);color:#fff}
+.toast-working{background:var(--surface2);color:var(--text);border:1px solid var(--accent)}.toast-working .spinner{border-top-color:var(--accent)}
+.toast-working.pulse{animation:pulse 1.5s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+@keyframes slideUp{from{transform:translateY(20px);opacity:0}to{transform:translateY(0);opacity:1}}
+@media(max-width:768px){.header{flex-wrap:wrap;gap:8px}.header .actions{width:100%}td{padding:8px 12px;font-size:13px}.actions-cell{display:flex;flex-wrap:wrap;gap:4px}}
+.snap-section{margin-top:8px}.snap-section summary{cursor:pointer;color:var(--text2);font-size:13px;padding:4px 0}
+.snap-list{margin-top:6px;display:flex;flex-direction:column;gap:4px}
+.snap-item{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--surface2);border-radius:6px;font-size:13px}
+.snap-item .snap-name{flex:1;color:var(--text)}.snap-item .snap-date{color:var(--text2);font-size:12px}
+.inst-name{font-weight:600;font-family:'SF Mono',Consolas,monospace;font-size:14px}
+.inst-name.clickable{cursor:pointer;transition:color .15s}.inst-name.clickable:hover{color:var(--accent)}
+.overview-row td{padding:0 16px 12px !important;background:rgba(91,138,245,.03) !important}
+.overview-panel{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;padding:12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius)}
+.overview-title{font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--border)}
+.overview-item{display:flex;align-items:baseline;gap:8px;padding:3px 0;font-size:14px}
+.overview-label{color:var(--accent);font-weight:500;min-width:80px;font-family:'SF Mono',Consolas,monospace;font-size:13px}
+.overview-value{color:var(--text);font-family:'SF Mono',Consolas,monospace;font-size:13px}.overview-scope{color:var(--text2);font-size:12px}
+.overview-empty{color:var(--text2);font-style:italic;font-size:13px}
+@media(max-width:900px){.overview-panel{grid-template-columns:1fr}}
+.confirm-msg{font-size:15px;line-height:1.6;margin-bottom:8px}.confirm-name{font-weight:700;color:var(--accent)}
+.checkbox-label{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:14px;margin-bottom:6px;transition:all .15s}
+.checkbox-label:hover{border-color:var(--accent)}.checkbox-label:has(input:checked){border-color:var(--accent);background:rgba(91,138,245,.08)}
+.checkbox-label input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px}.checkbox-label.disabled{opacity:.4;cursor:not-allowed;pointer-events:none}
+.checkbox-note{font-size:12px;color:var(--text2);margin-top:4px}
+.gpu-item{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:6px;transition:all .15s}
+.gpu-item:hover{border-color:var(--accent)}.gpu-item .gpu-desc{flex:1;font-size:14px}
+.gpu-item .gpu-pci{color:var(--text2);font-size:12px;font-family:'SF Mono',Consolas,monospace}
+.gpu-item .gpu-current{border-color:var(--green);background:rgba(61,214,140,.08)}.gpu-item .gpu-current .gpu-label{color:var(--green);font-size:12px;font-weight:600}
+.gpu-item .gpu-remove{color:var(--red);cursor:pointer;font-size:13px}.gpu-item .gpu-remove:hover{text-decoration:underline}
+.gpu-item.clickable{cursor:pointer}.gpu-item.clickable:hover{border-color:var(--accent);background:rgba(91,138,245,.08)}
+.term-tail{background:#0d1117;border:1px solid var(--border);border-radius:6px;padding:8px;margin-top:8px;font-family:'SF Mono',Consolas,'Courier New',monospace;font-size:12px;line-height:1.5;max-height:160px;overflow-y:auto;white-space:pre-wrap;word-break:break-all;color:#c9d1d9}
+.term-session{display:flex;align-items:flex-start;gap:8px;padding:10px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:8px}
+.term-session .gpu-desc{flex:1;min-width:0}
+.gpustat-link{cursor:pointer;transition:color .15s;color:var(--text2)}.gpustat-link:hover{color:var(--accent)}
+.image-row{display:flex;gap:8px;align-items:stretch}.image-row select{flex:1}.image-row .btn{white-space:nowrap}
+.terminal-bar{display:flex;align-items:center;justify-content:space-between;padding:6px 16px;background:var(--surface2);border-top:1px solid var(--border)}
+.terminal-bar .term-title{font-size:13px;font-weight:600;color:var(--text2)}
+.terminal-bar .term-actions{display:flex;gap:6px;align-items:center}
+#terminalPanel{display:none;position:fixed;bottom:0;left:0;right:0;height:40vh;background:var(--surface);border-top:none;z-index:150;flex-direction:column}
+#terminalPanel.active{display:flex}
+#termDragHandle{height:6px;background:var(--border);cursor:ns-resize;flex-shrink:0;transition:background .15s}
+#termDragHandle:hover{background:var(--accent)}
+#terminalContainer{flex:1;padding:2px;overflow:hidden;min-height:80px}
+.terminal-bar .btn-ghost{padding:4px 10px;font-size:12px}
+.create-progress-panel{position:fixed;bottom:0;left:0;right:0;height:50vh;background:var(--surface);border-top:2px solid var(--accent);z-index:160;display:none;flex-direction:column}
+.create-progress-panel.active{display:flex}
+.create-progress-header{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:var(--surface2);border-bottom:1px solid var(--border);flex-shrink:0}
+.create-progress-header .cp-title{font-size:14px;font-weight:600;color:var(--text)}
+.create-progress-header .cp-status{font-size:13px;color:var(--text2);display:flex;align-items:center;gap:8px}
+.create-progress-header .cp-close{background:none;border:none;color:var(--text2);font-size:18px;cursor:pointer;padding:4px 8px;border-radius:4px}.create-progress-header .cp-close:hover{background:var(--surface);color:var(--text)}
+#createProgressLog{flex:1;overflow-y:auto;padding:12px 16px;font-family:'SF Mono',Consolas,'Courier New',monospace;font-size:13px;line-height:1.6;color:var(--text);white-space:pre-wrap;word-break:break-all}
+.create-prompt-box{display:none;flex-shrink:0;margin:10px 16px 0;padding:12px 14px;background:rgba(245,201,91,.08);border:1px solid rgba(245,201,91,.4);border-radius:var(--radius)}
+.create-prompt-box.active{display:block}
+.create-prompt-box .cpb-title{font-size:14px;font-weight:600;color:var(--yellow);margin-bottom:6px}
+.create-prompt-box .cpb-msg{font-size:13px;color:var(--text);white-space:pre-wrap;word-break:break-all;margin-bottom:10px}
+.create-prompt-box .cpb-authkey{margin-bottom:10px}
+.create-prompt-box .cpb-authkey input{width:100%;padding:8px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);font-size:14px}
+.create-prompt-box .cpb-authkey input:focus{outline:none;border-color:var(--accent)}
+.create-prompt-box .cpb-actions{display:flex;flex-wrap:wrap;gap:8px}
+.cp-log-line{padding:1px 0}.cp-log-line.log-time{color:var(--text2)}.cp-log-line.log-success{color:var(--green);font-weight:600}.cp-log-line.log-error{color:var(--red);font-weight:600}
+.layout{display:flex;gap:20px;align-items:flex-start}
+.main-col{flex:1;min-width:0}
+.app-panel{width:300px;flex-shrink:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
+.app-panel-title{font-size:14px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.app-block+.app-block{margin-top:16px;padding-top:12px;border-top:1px solid var(--border)}
+.app-name{font-size:15px;font-weight:600;margin-bottom:10px}
+.app-row{display:flex;gap:6px;align-items:stretch}
+.app-row select{flex:1;min-width:0;padding:8px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text);font-size:13px}
+.app-row select:focus{outline:none;border-color:var(--accent)}
+.app-row .btn{white-space:nowrap}
+.app-registered{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+.app-target{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--surface2);border-radius:6px;font-size:13px;flex-wrap:wrap}
+.app-target-name{flex:1;min-width:0;font-family:'SF Mono',Consolas,monospace;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-empty{color:var(--text2);font-size:13px;font-style:italic}
+.dtv-btns{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+@media(max-width:900px){.layout{flex-direction:column}.app-panel{width:100%}}
+</style>
+</head>
+<body>
+<div class="header"><div><h1>Easy LXD<span class="version">v.3.0.1</span></h1><div class="subtitle">LXD インスタンス管理</div></div><div class="actions"><button class="btn btn-ghost btn-sm" onclick="showTerminals()">現在のターミナル</button><button class="btn btn-ghost btn-sm" id="serverUpdateBtn" onclick="confirmServerUpdate()">サーバアップデート</button><button class="btn btn-danger btn-sm" onclick="confirmServerReboot()">サーバ再起動</button><button class="btn btn-ghost btn-sm" onclick="refresh()">更新</button><button class="btn btn-primary" onclick="showCreate()">+ 新規インスタンス</button></div></div>
+<div class="container layout"><div class="main-col"><div class="table-wrap"><table><thead><tr><th>名前</th><th>状態</th><th>作成日</th><th>プロファイル</th><th>操作</th></tr></thead><tbody id="instances"></tbody></table></div></div><aside class="app-panel"><div class="app-panel-title">アプリ一覧</div><div id="appList"></div></aside></div>
+<div id="terminalPanel"><div id="termDragHandle"></div><div class="terminal-bar"><span class="term-title">ターミナル — <span id="termInstanceName"></span></span><div class="term-actions"><button class="btn btn-ghost btn-sm" onclick="resetTerminal()" title="セッションをリセット">⟳ リセット</button><button class="btn btn-ghost btn-sm" onclick="termFit()" title="画面に合わせる">FIT</button><button class="btn btn-ghost btn-sm" onclick="closeTerminal()">✕ 閉じる</button></div></div><div id="terminalContainer"></div></div>
+<div class="create-progress-panel" id="createProgressPanel"><div class="create-progress-header"><span class="cp-title"><span id="cpPanelTitle">インスタンス作成</span> — <span id="cpInstanceName"></span></span><div class="cp-status"><div class="spinner" id="cpSpinner"></div><span id="cpStatusText">作成中...</span><button class="cp-close" onclick="closeCreateProgress()" title="閉じる">&times;</button></div></div><div class="create-prompt-box" id="createPromptBox"><div class="cpb-title" id="createPromptTitle">Tailscale 認証エラー</div><div class="cpb-msg" id="createPromptMsg"></div><div class="cpb-authkey" id="createPromptAuthkeyRow" style="display:none"><input type="password" id="createPromptAuthkey" placeholder="tskey-auth-..." autocomplete="off"></div><div class="cpb-actions" id="createPromptActions"></div></div><div id="createProgressLog"></div></div>
+<div class="modal-overlay" id="createModal"><div class="modal"><div class="modal-header"><h2>インスタンス作成</h2><button class="modal-close" onclick="closeModals()">&times;</button></div><div class="modal-body"><div class="form-group"><label>インスタンス名</label><input type="text" id="newName" placeholder="例: my-server" pattern="[a-zA-Z0-9_-]+"></div><div class="form-group"><label>イメージ</label><div class="image-row"><select id="newImage"><option value="">読み込み中...</option></select><button class="btn btn-ghost btn-sm" id="refreshImagesBtn" onclick="doRefreshImages()" title="新しいイメージを確認">↻ 確認</button></div><input type="text" id="newImageCustom" placeholder="例: ubuntu:24.04, debian:12, alpine/3.18" style="display:none;margin-top:8px"></div><div class="form-group" id="optsGroup" style="display:none"><label>オプション</label><label class="checkbox-label"><input type="checkbox" id="optUpdate" checked> アップデート (apt upgrade)</label><label class="checkbox-label"><input type="checkbox" id="optTailscale" checked onchange="updateTailscaleAuthVisibility()"> Tailscale</label><label class="checkbox-label" id="optUseAuthkeyRow"><input type="checkbox" id="optUseAuthkey" checked onchange="document.getElementById('optAuthkeyGroup').style.display=this.checked?'':'none'"> Tailscale authkey を使用</label><div class="form-group" id="optAuthkeyGroup"><label>Tailscale authkey</label><input type="password" id="optAuthkey" placeholder="tskey-auth-..." autocomplete="off"></div><label class="checkbox-label"><input type="checkbox" id="optDocker"> Docker</label><label class="checkbox-label"><input type="checkbox" id="optMount" checked> ~/workspace/lxd-data マウント</label><label class="checkbox-label"><input type="checkbox" id="optSnapTsOk" checked> スナップショット「TailscaleOK」を作成</label><div class="checkbox-note">チェック時は作成完了後にコンテナを停止 → スナップショット「TailscaleOK」を作成 → 起動まで行います。</div></div></div><div class="modal-footer"><button class="btn btn-ghost" onclick="closeModals()">キャンセル</button><button class="btn btn-primary" id="createBtn" onclick="doCreate()" disabled>作成</button></div></div></div>
+<div class="modal-overlay" id="cloneModal"><div class="modal"><div class="modal-header"><h2>インスタンスのクローン</h2><button class="modal-close" onclick="closeModals()">&times;</button></div><div class="modal-body"><div class="form-group"><label>ソース</label><input type="text" id="cloneSource" readonly></div><div class="form-group"><label>新しいインスタンス名</label><input type="text" id="cloneNewName" placeholder="例: my-server-copy"></div></div><div class="modal-footer"><button class="btn btn-ghost" onclick="closeModals()">キャンセル</button><button class="btn btn-primary" id="cloneBtn" onclick="doClone()">クローン</button></div></div></div>
+<div class="modal-overlay" id="snapshotModal"><div class="modal"><div class="modal-header"><h2>スナップショット作成</h2><button class="modal-close" onclick="closeModals()">&times;</button></div><div class="modal-body"><div class="form-group"><label>インスタンス</label><input type="text" id="snapInstance" readonly></div><div class="form-group"><label>コメント（任意）</label><input type="text" id="snapComment" placeholder="例: before-update"></div></div><div class="modal-footer"><button class="btn btn-ghost" onclick="closeModals()">キャンセル</button><button class="btn btn-primary" id="snapBtn" onclick="doSnapshot()">作成</button></div></div></div>
+<div class="modal-overlay" id="confirmModal"><div class="modal" style="width:400px"><div class="modal-header"><h2 id="confirmTitle">確認</h2><button class="modal-close" onclick="closeModals()">&times;</button></div><div class="modal-body"><p class="confirm-msg" id="confirmMsg"></p></div><div class="modal-footer"><button class="btn btn-ghost" onclick="closeModals()">キャンセル</button><button class="btn btn-danger" id="confirmBtn">確認</button></div></div></div>
+<div class="modal-overlay" id="gpuModal"><div class="modal" style="width:560px"><div class="modal-header"><h2>GPU パススルー</h2><button class="modal-close" onclick="closeModals()">&times;</button></div><div class="modal-body"><div class="form-group"><label>インスタンス</label><input type="text" id="gpuInstance" readonly></div><div class="form-group"><label>現在の GPU デバイス</label><div id="gpuCurrentList"></div></div><div class="form-group"><label>ホストの利用可能な GPU</label><div id="gpuAvailableList"></div></div></div><div class="modal-footer"><button class="btn btn-ghost" onclick="closeModals()">閉じる</button></div></div></div>
+<div class="modal-overlay" id="mountModal"><div class="modal"><div class="modal-header"><h2>マウントデバイス</h2><button class="modal-close" onclick="closeModals()">&times;</button></div><div class="modal-body"><div class="form-group"><label>インスタンス</label><input type="text" id="mountInstance" readonly></div><div class="form-group"><label>現在のマウントデバイス</label><div id="mountCurrentList"></div></div><div class="form-group"><label id="mountFormLabel">マウントを追加</label><input type="text" id="mountSource" placeholder="ホスト側パス 例: ~/workspace/lxd-data"><input type="text" id="mountPath" placeholder="コンテナ側パス 例: ~/workspace/lxd-data" style="margin-top:8px"></div><div class="checkbox-note">追加・変更は raw.idmap (both 1000 1000) を自動で合わせます。反映には再起動が必要です。</div></div><div class="modal-footer"><button class="btn btn-ghost" onclick="closeModals()">閉じる</button><button class="btn btn-primary" id="mountSaveBtn" onclick="saveMount()">追加</button></div></div></div>
+<div class="modal-overlay" id="dtvCreateModal"><div class="modal"><div class="modal-header"><h2>KonomiTV コンテナ作成</h2><button class="modal-close" onclick="closeModals()">&times;</button></div><div class="modal-body"><div class="form-group"><label>コンテナ名</label><input type="text" id="dtvName" value="konomitv" pattern="[a-zA-Z0-9_-]+"></div><label class="checkbox-label"><input type="checkbox" id="dtvUseAuthkey" checked onchange="document.getElementById('dtvAuthkeyGroup').style.display=this.checked?'':'none'"> Tailscale authkey を使用</label><div class="form-group" id="dtvAuthkeyGroup"><label>Tailscale authkey</label><input type="password" id="dtvAuthkey" placeholder="tskey-auth-..." autocomplete="off"></div><label class="checkbox-label"><input type="checkbox" id="dtvSnapTs" checked> スナップショット「TailscaleOK」を作成</label><label class="checkbox-label"><input type="checkbox" id="dtvUsb" checked> USB チューナーをパススルー</label><label class="checkbox-label"><input type="checkbox" id="dtvSnapTuner" checked> スナップショット「TunerOK」を作成</label><div class="checkbox-note">ubuntu:26.04 でコンテナを作成し、~/workspace/lxd-data マウント・IDマッピング・Tailscale セットアップまで行います（ホストOSに合ったスクリプトのドライバ以降の部分）。</div></div><div class="modal-footer"><button class="btn btn-ghost" onclick="closeModals()">キャンセル</button><button class="btn btn-primary" onclick="doDtvCreate()">作成</button></div></div></div>
+<div class="modal-overlay" id="dtvSelectModal"><div class="modal" style="width:480px"><div class="modal-header"><h2>対象コンテナ変更</h2><button class="modal-close" onclick="closeModals()">&times;</button></div><div class="modal-body"><div id="dtvContainerList"></div><div class="checkbox-note">稼働中のコンテナを選択すると、KonomiTV セットアップの対象コンテナを切り替えます。<br>チューナーOK の既存コンテナを使う場合はここで選択してください。</div></div><div class="modal-footer"><button class="btn btn-ghost" onclick="closeModals()">閉じる</button></div></div></div>
+<div class="modal-overlay" id="terminalsModal"><div class="modal"><div class="modal-header"><h2>現在のターミナル</h2><button class="modal-close" onclick="closeModals()">&times;</button></div><div class="modal-body"><div id="terminalsList"></div><div class="checkbox-note">ターミナルセッションは最終切断後も24時間保持され、「接続」で出力を再生しつつ合流できます。</div></div><div class="modal-footer"><button class="btn btn-ghost" onclick="refreshTerminals()">↻ 更新</button><button class="btn btn-primary" onclick="closeModals()">閉じる</button></div></div></div>
+<script>
+let instances=[],imageList=[];
+async function api(path,opts={}){const res=await fetch(path,{headers:{'Content-Type':'application/json'},...opts,body:opts.body?JSON.stringify(opts.body):undefined});return res.json()}
+function toast(msg,type='success'){const el=document.createElement('div');el.className=`toast toast-${type}`;el.textContent=msg;document.body.appendChild(el);setTimeout(()=>el.remove(),3000)}
+function toastWorking(msg){const el=document.createElement('div');el.className='toast toast-working pulse';el.innerHTML=`<div class="spinner"></div><span>${esc(msg)}</span>`;document.body.appendChild(el);return{done(okMsg){el.className='toast toast-success';el.innerHTML=`<span>${esc(okMsg)}</span>`;setTimeout(()=>el.remove(),3000)},fail(errMsg){el.className='toast toast-error';el.innerHTML=`<span>${esc(errMsg)}</span>`;setTimeout(()=>el.remove(),4000)},remove(){el.remove()}}}
+function formatDate(d){if(!d)return'-';return new Date(d).toLocaleString('ja-JP',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}
+function statusBadge(s){const cls=s==='Running'?'running':s==='Stopped'?'stopped':'other';const labels={Running:'実行中',Stopped:'停止中'};return`<span class="badge badge-${cls}">${labels[s]||s}</span>`}
+function badmark(label,on){return`<span class="badmark ${on?'badmark-on':'badmark-off'}" title="${label}: ${on?'稼働中':'なし'}">●${label}</span>`}
+async function refresh(){const t=document.getElementById('instances');t.innerHTML='<tr><td colspan="5" style="text-align:center;color:var(--text2);padding:32px"><div class="spinner"></div></td></tr>';try{instances=await api('/api/instances');render();loadApps()}catch(e){t.innerHTML=`<tr><td colspan="5" style="color:var(--red);padding:24px">エラー: ${e.message}</td></tr>`}}
+async function loadImages(){try{const r=await api('/api/images');imageList=r.images||r;renderImageSelect()}catch(e){document.getElementById('newImage').innerHTML='<option value="__custom__">カスタム...</option>'}}
+function renderImageSelect(){const s=document.getElementById('newImage'),p=s.value;s.innerHTML=imageList.map(i=>`<option value="${esc(i.alias)}">${esc(i.alias)} - ${esc(i.description)}</option>`).join('')+'<option value="__custom__">カスタム...</option>';if(p&&[...s.options].some(o=>o.value===p))s.value=p}
+async function doRefreshImages(){const b=document.getElementById('refreshImagesBtn');b.disabled=true;b.textContent='確認中...';const w=toastWorking('新しいイメージを確認中...');try{const r=await api('/api/images/refresh',{method:'POST'});imageList=r.images||r;renderImageSelect();w.done(`${imageList.length} 個のイメージが見つかりました`)}catch(e){w.fail(`エラー: ${e.message}`)}finally{b.disabled=false;b.textContent='↻ 確認'}}
+function render(){const t=document.getElementById('instances');if(!instances.length){t.innerHTML='<tr><td colspan="5" style="text-align:center;color:var(--text2);padding:40px">インスタンスがありません</td></tr>';return}t.innerHTML=instances.map(i=>`<tr><td><span class="inst-name clickable" onclick="toggleOverview('${esc(i.name)}')">${esc(i.name)}</span></td><td>${statusBadge(i.status)}${badmark('Tailscale',!!i.tailscale)}${badmark('Docker',!!i.docker)}</td><td style="color:var(--text2);font-size:14px">${formatDate(i.created_at)}</td><td style="color:var(--text2);font-size:14px">${(i.profiles||[]).join(', ')}</td><td><div class="actions-cell">${i.status==='Running'?`<button class="btn btn-ghost btn-sm" onclick="openTerminal('${esc(i.name)}')" title="ターミナル">⬛ Term</button>`:''}${i.status==='Stopped'?`<button class="btn btn-ghost btn-sm" onclick="action('${i.name}','start')">起動</button>`:`<button class="btn btn-ghost btn-sm" onclick="action('${i.name}','stop')">停止</button>`}<button class="btn btn-ghost btn-sm" onclick="action('${i.name}','restart')">再起動</button><button class="btn btn-ghost btn-sm" onclick="showClone('${i.name}')">クローン</button><button class="btn btn-ghost btn-sm" onclick="showSnapshot('${i.name}')">スナップ</button>${securityToggle(i,'nesting','Nesting')}${securityToggle(i,'privileged','特権')}<button class="btn btn-danger btn-sm" onclick="confirmAction('${i.name}','delete')">削除</button></div></td></tr><tr id="ov-${esc(i.name)}" class="overview-row" style="display:none"><td colspan="5">${renderOverview(i)}</td></tr><tr class="snap-row"><td colspan="5" style="padding:0 16px 8px">${renderSnapshots(i)}</td></tr>`).join('')}
+function renderSnapshots(i){const s=i.snapshots||[];if(!s.length)return'';return`<details class="snap-section"><summary>スナップショット (${s.length})</summary><div class="snap-list">${s.map(p=>`<div class="snap-item"><span class="snap-name">${esc(p.name)}</span><span class="snap-date">${formatDate(p.created_at)}</span><button class="btn btn-restore btn-sm btn-icon" onclick="confirmRestore('${i.name}','${esc(p.name)}')" title="復元">↺ 復元</button><button class="btn btn-danger btn-sm btn-icon" onclick="confirmDeleteSnap('${i.name}','${esc(p.name)}')" title="削除">×</button></div>`).join('')}</div></details>`}
+function securityToggle(i,key,label){const on=!!(i.security&&i.security[key]);return`<button class="btn btn-sm ${on?'btn-allow':'btn-ghost'}" onclick="toggleSecurity('${i.name}','${key}')" title="${on?'Allow (クリックで解除)':'Deny (クリックでAllow)'}">${label}${on?' Allow':''}</button>`}
+async function toggleSecurity(n,key){const labels={nesting:'Nesting',privileged:'特権'};const cur=instances.find(x=>x.name===n);const enabling=!(cur&&cur.security&&cur.security[key]);const w=toastWorking(`${labels[key]} を ${enabling?'Allow':'Deny'} に変更中...`);try{const r=await api(`/api/instances/${n}/security`,{method:'POST',body:{key,enabled:enabling}});if(r.error)throw new Error(r.error);w.done(`${labels[key]} を ${enabling?'Allow':'Deny'} にしました${key==='privileged'&&enabling&&r.running?'（再起動後に反映）':''}`);refresh()}catch(e){w.fail(`エラー: ${e.message}`)}}
+function toggleOverview(n){const r=document.getElementById('ov-'+n);if(!r)return;const o=r.style.display!=='none';document.querySelectorAll('.overview-row').forEach(r=>r.style.display='none');if(!o)r.style.display=''}
+function renderOverview(i){const net=(i.state&&i.state.network)||{},devices=i.devices||{},ips=[],mounts=[],gpus=[];for(const[f,info]of Object.entries(net)){if(f==='lo')continue;for(const a of(info.addresses||[])){if(a.family==='inet')ips.push({iface:f,addr:a.address,scope:a.scope})}}for(const[n,d]of Object.entries(devices)){if(d.type==='disk')mounts.push({name:n,source:d.source||'-',path:d.path||'-'});if(d.type==='gpu')gpus.push({name:n,pci:d.pci||'-',gputype:d.gputype||'physical'})}return`<div class="overview-panel"><div class="overview-section"><div class="overview-title">IP アドレス</div>${ips.length?ips.map(p=>`<div class="overview-item"><span class="overview-label">${esc(p.iface)}</span><span class="overview-value">${esc(p.addr)}</span><span class="overview-scope">${p.scope}</span></div>`).join(''):'<div class="overview-item overview-empty">IP なし（停止中）</div>'}</div><div class="overview-section"><div class="overview-title">マウントデバイス<button class="btn btn-ghost btn-sm" style="float:right;margin-top:-5px;padding:2px 10px;font-size:12px" onclick="showMountModal('${esc(i.name)}')">変更</button></div>${mounts.length?mounts.map(m=>`<div class="overview-item"><span class="overview-label">${esc(m.name)}</span><span class="overview-value">${esc(m.source)} → ${esc(m.path)}</span></div>`).join(''):'<div class="overview-item overview-empty">なし</div>'}</div><div class="overview-section"><div class="overview-title">GPU パススルー</div><div class="overview-item gpustat-link" onclick="showGpuModal('${esc(i.name)}')">${gpus.length?gpus.map(g=>`<span class="overview-label">${esc(g.name)}</span><span class="overview-value">${esc(g.gputype)} / ${esc(g.pci)}</span>`).join(''):'<span class="overview-empty">なし（クリックで設定）</span>'}</div></div></div>`}
+function esc(s){const e=document.createElement('span');e.textContent=s;return e.innerHTML}
+async function action(n,a){const labels={start:'起動',stop:'停止',restart:'再起動'};const w=toastWorking(`${labels[a]||a} ${n}...`);try{const r=await api(`/api/instances/${n}/${a}`,{method:'POST'});if(r.error)throw new Error(r.error);w.done(`${labels[a]||a}完了`);setTimeout(refresh,500)}catch(e){w.fail(`エラー: ${e.message}`)}}
+function updateCreateBtn(){const n=document.getElementById('newName').value.trim(),i=getSelectedImage();document.getElementById('createBtn').disabled=!n||!i}
+function updateOptsVisibility(){const i=getSelectedImage();document.getElementById('optsGroup').style.display=(i.startsWith('ubuntu:')||i.startsWith('debian:'))?'':'none';updateTailscaleAuthVisibility()}
+// Tailscale のチェックに応じて authkey 項目の表示を切り替える（KonomiTV コンテナ作成と同じ挙動）。
+function updateTailscaleAuthVisibility(){const on=document.getElementById('optTailscale').checked;const use=document.getElementById('optUseAuthkey');const row=document.getElementById('optUseAuthkeyRow');const g=document.getElementById('optAuthkeyGroup');row.style.display=on?'':'none';if(!on){use.checked=false;g.style.display='none'}else{g.style.display=use.checked?'':'none'}}
+function getSelectedImage(){const s=document.getElementById('newImage');return s.value==='__custom__'?document.getElementById('newImageCustom').value.trim():s.value}
+async function showCreate(){document.getElementById('newName').value='';document.getElementById('createBtn').disabled=true;document.getElementById('newImageCustom').style.display='none';if(!imageList.length)await loadImages();document.getElementById('newImage').value=imageList.length?imageList[0].alias:'__custom__';document.getElementById('newImageCustom').value='';document.getElementById('optUseAuthkey').checked=true;document.getElementById('optAuthkey').value='';document.getElementById('optSnapTsOk').checked=true;updateOptsVisibility();updateCreateBtn();document.getElementById('createModal').classList.add('active')}
+document.getElementById('newName').addEventListener('input',updateCreateBtn);
+document.getElementById('newImage').addEventListener('change',()=>{const c=document.getElementById('newImage').value==='__custom__';document.getElementById('newImageCustom').style.display=c?'':'none';updateOptsVisibility();updateCreateBtn()});
+document.getElementById('newImageCustom').addEventListener('input',()=>{updateOptsVisibility();updateCreateBtn()});
+async function doCreate(){const n=document.getElementById('newName').value.trim(),i=getSelectedImage();if(!n||!i)return;const u=i.startsWith('ubuntu:')||i.startsWith('debian:'),b={name:n,image:i};if(u){b.update=document.getElementById('optUpdate').checked;b.tailscale=document.getElementById('optTailscale').checked;if(b.tailscale){const k=(document.getElementById('optAuthkey').value||'').replace(/[\r\n]/g,'').trim();if(document.getElementById('optUseAuthkey').checked){if(!k){toast('Tailscale の authkey を入力してください','error');return}b.tailscaleAuthkey=k}}b.docker=document.getElementById('optDocker').checked;b.mount=document.getElementById('optMount').checked;b.snapTailscaleOK=document.getElementById('optSnapTsOk').checked}closeModals();showCreateProgress(n);const logEl=document.getElementById('createProgressLog');try{const res=await fetch('/api/instances/create/stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});if(!res.ok){const err=await res.json();throw new Error(err.error||'Create failed')}const reader=res.body.getReader();const decoder=new TextDecoder();let buffer='',errMsg=null,evt='';while(true){const{done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const lines=buffer.split('\n');buffer=lines.pop();for(const line of lines){if(line.startsWith('event:')){evt=line.slice(6).trim()}else if(line.startsWith('data:')){try{const data=JSON.parse(line.slice(5));if(evt==='prompt'){handleCreatePrompt(data)}else{if(data.message)appendCreateLog(data.message);if(evt==='error'&&data.error)errMsg=data.error}}catch(e){}}}}if(errMsg)throw new Error(errMsg);finishCreateProgress(true,'作成完了')}catch(e){appendCreateLog('エラー: '+e.message);finishCreateProgress(false,'エラー: '+e.message)}}
+function showCreateProgress(name){const panel=document.getElementById('createProgressPanel');panel.classList.add('active');document.getElementById('cpPanelTitle').textContent='インスタンス作成';document.getElementById('cpInstanceName').textContent=name;document.getElementById('createProgressLog').innerHTML='';document.getElementById('cpStatusText').textContent='作成中...';document.getElementById('cpSpinner').style.display=''}
+function appendCreateLog(msg){const log=document.getElementById('createProgressLog');const line=document.createElement('div');line.className='cp-log-line';const now=new Date().toLocaleTimeString('ja-JP');if(msg.includes('完了')||msg.includes('created')){line.className='cp-log-line log-success'}else if(msg.includes('エラー')||msg.includes('error')){line.className='cp-log-line log-error'}line.textContent='['+now+'] '+msg;log.appendChild(line);log.scrollTop=log.scrollHeight}
+// Tailscale 認証失敗時にサーバから送られてくる対話プロンプトを表示する。
+function handleCreatePrompt(p){
+  const box=document.getElementById("createPromptBox");
+  document.getElementById("createPromptTitle").textContent="Tailscale 認証エラー";
+  document.getElementById("createPromptMsg").textContent=p.message||"Tailscale の認証に失敗しました。対応を選択してください。";
+  const akRow=document.getElementById("createPromptAuthkeyRow");
+  const akInput=document.getElementById("createPromptAuthkey");
+  const actions=document.getElementById("createPromptActions");
+  akInput.value="";
+  actions.innerHTML="";
+  const opts=p.options||[{value:"newauthkey",label:"別の authkey を使用"},{value:"loginup",label:"通常の tailscale up で認証"},{value:"skip",label:"スキップ"}];
+  akRow.style.display=opts.some(o=>o.value==="newauthkey")?"":"none";
+  const finish=(choice)=>{actions.querySelectorAll("button").forEach(b=>b.disabled=true);box.classList.remove("active");respondCreatePrompt(p.promptId,choice,akInput.value)};
+  opts.forEach(o=>{
+    const btn=document.createElement("button");
+    btn.className="btn btn-sm "+(o.value==="loginup"||o.value==="skip"?"btn-ghost":"btn-primary");
+    btn.textContent=o.label;
+    btn.onclick=()=>{
+      if(o.value==="newauthkey"){const k=(akInput.value||"").replace(/[\r\n]/g,"").trim();if(!k){toast("新しい Tailscale authkey を入力してください","error");return}}
+      finish(o.value);
+    };
+    actions.appendChild(btn);
+  });
+  box.classList.add("active");
+}
+async function respondCreatePrompt(promptId,choice,authkey){
+  const label=choice==="newauthkey"?"別の authkey を使用":(choice==="loginup"?"通常の tailscale up で認証":"スキップ");
+  appendCreateLog("→ 選択: "+label);
+  try{const r=await api("/api/instances/create/respond",{method:"POST",body:{promptId,choice,authkey:authkey||""}});if(r.error)throw new Error(r.error)}catch(e){toast("応答の送信に失敗しました: "+e.message,"error")}
+}
+function finishCreateProgress(success,msg){document.getElementById('cpStatusText').textContent=msg;document.getElementById('cpSpinner').style.display='none';if(success){refresh()}}
+function closeCreateProgress(){document.getElementById('createProgressPanel').classList.remove('active')}
+function confirmServerUpdate(){
+  document.getElementById('confirmTitle').textContent='サーバアップデート';
+  document.getElementById('confirmMsg').innerHTML=`EasyLXD ホストに最新の <span class="confirm-name">lxd-setup.sh</span> を適用し、EasyLXD 本体も最新版に更新します。<br>完了後は自動的にサービスが再起動されます。`;
+  document.getElementById('confirmBtn').className='btn btn-primary';
+  document.getElementById('confirmBtn').onclick=()=>{closeModals();doServerUpdate()};
+  document.getElementById('confirmModal').classList.add('active');
+}
+async function doServerUpdate(){
+  const b=document.getElementById('serverUpdateBtn');b.disabled=true;
+  const panel=document.getElementById('createProgressPanel');panel.classList.add('active');
+  document.getElementById('cpPanelTitle').textContent='サーバアップデート';
+  document.getElementById('cpInstanceName').textContent='EasyLXD ホスト';
+  document.getElementById('createProgressLog').innerHTML='';
+  document.getElementById('cpStatusText').textContent='アップデート実行中...';
+  document.getElementById('cpSpinner').style.display='';
+  try{
+    const res=await fetch('/api/server/update/stream',{method:'POST'});
+    if(!res.ok){const err=await res.json();throw new Error(err.error||'Update failed')}
+    const reader=res.body.getReader();const decoder=new TextDecoder();let buffer='',errMsg=null,evt='';
+    while(true){const{done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const lines=buffer.split('\n');buffer=lines.pop();for(const line of lines){if(line.startsWith('event:')){evt=line.slice(6).trim()}else if(line.startsWith('data:')){try{const d=JSON.parse(line.slice(5));if(d.message)appendCreateLog(d.message);if(evt==='error'&&d.error)errMsg=d.error}catch(e){}}}}
+    if(errMsg)throw new Error(errMsg);
+    const msg='アップデート完了 — サービスの再起動を待って自動的に再読み込みします';
+    appendCreateLog(msg);
+    document.getElementById('cpStatusText').textContent=msg;
+    document.getElementById('cpSpinner').style.display='none';
+    toast(msg);
+    // サービス再起動後に自動で画面をリフレッシュする（再起動ボタンと同じ待機処理）
+    const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:400;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;color:var(--text);font-size:15px';
+    ov.innerHTML='<div class="spinner" style="width:32px;height:32px;border-width:3px"></div><div>EasyLXD サービスの再起動を待っています。起動が完了すると自動的に再読み込みされます。</div>';
+    document.body.appendChild(ov);
+    const iv=setInterval(async()=>{try{const r=await fetch('/api/instances');if(r.ok){clearInterval(iv);location.reload()}}catch(e){}},5000);
+  }catch(e){
+    appendCreateLog('エラー: '+e.message);
+    document.getElementById('cpStatusText').textContent='エラー: '+e.message;
+    document.getElementById('cpSpinner').style.display='none'
+  }finally{b.disabled=false}
+}
+function confirmServerReboot(){
+  document.getElementById('confirmTitle').textContent='サーバ再起動';
+  document.getElementById('confirmMsg').innerHTML=`EasyLXD サービスを再起動しますか？<br>インスタンスは停止しませんが、UI は一時的に切断されます。`;
+  document.getElementById('confirmBtn').className='btn btn-danger';
+  document.getElementById('confirmBtn').onclick=async()=>{closeModals();await doServerReboot()};
+  document.getElementById('confirmModal').classList.add('active');
+}
+async function doServerReboot(){
+  const w=toastWorking('EasyLXD サービスを再起動中...');
+  try{
+    const r=await api('/api/server/reboot',{method:'POST'});
+    if(r.error)throw new Error(r.error);
+    w.remove();
+    const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:400;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;color:var(--text);font-size:15px';
+    ov.innerHTML='<div class="spinner" style="width:32px;height:32px;border-width:3px"></div><div>EasyLXD サービスを再起動中です。起動が完了すると自動的に再読み込みされます。</div>';
+    document.body.appendChild(ov);
+    const iv=setInterval(async()=>{try{const r=await fetch('/api/instances');if(r.ok){clearInterval(iv);location.reload()}}catch(e){}},5000);
+  }catch(e){w.fail(`エラー: ${e.message}`)}
+}
+function showClone(n){document.getElementById('cloneSource').value=n;document.getElementById('cloneNewName').value='';document.getElementById('cloneModal').classList.add('active')}
+async function doClone(){const s=document.getElementById('cloneSource').value,n=document.getElementById('cloneNewName').value.trim();if(!n)return;closeModals();const w=toastWorking(`"${s}" を "${n}" にクローン中...`);try{const r=await api(`/api/instances/${s}/clone`,{method:'POST',body:{newName:n}});if(r.error)throw new Error(r.error);w.done(r.message||'クローンしました');refresh()}catch(e){w.fail(`エラー: ${e.message}`)}}
+function showSnapshot(n){document.getElementById('snapInstance').value=n;document.getElementById('snapComment').value='';document.getElementById('snapshotModal').classList.add('active')}
+async function doSnapshot(){const n=document.getElementById('snapInstance').value,c=document.getElementById('snapComment').value.trim();closeModals();const w=toastWorking(`"${n}" のスナップショットを作成中...`);try{const r=await api(`/api/instances/${n}/snapshots`,{method:'POST',body:{comment:c}});if(r.error)throw new Error(r.error);w.done(r.message||'スナップショットを作成しました');refresh()}catch(e){w.fail(`エラー: ${e.message}`)}}
+function confirmRestore(i,s){document.getElementById('confirmTitle').textContent='スナップショットの復元';document.getElementById('confirmMsg').innerHTML=`<span class="confirm-name">${esc(i)}</span> をスナップショット <span class="confirm-name">${esc(s)}</span> から復元しますか？<br>現在の状態は失われます。`;document.getElementById('confirmBtn').className='btn btn-restore';document.getElementById('confirmBtn').onclick=async()=>{closeModals();const w=toastWorking(`${i} を ${s} から復元中...`);try{const r=await api(`/api/instances/${i}/snapshots/${s}/restore`,{method:'POST'});if(r.error)throw new Error(r.error);w.done('復元しました');refresh()}catch(e){w.fail(`エラー: ${e.message}`)}};document.getElementById('confirmModal').classList.add('active')}
+function confirmDeleteSnap(i,s){document.getElementById('confirmTitle').textContent='スナップショットの削除';document.getElementById('confirmMsg').innerHTML=`<span class="confirm-name">${esc(i)}</span> のスナップショット <span class="confirm-name">${esc(s)}</span> を削除しますか？`;document.getElementById('confirmBtn').className='btn btn-danger';document.getElementById('confirmBtn').onclick=async()=>{closeModals();const w=toastWorking(`スナップショット ${s} を削除中...`);try{const r=await api(`/api/instances/${i}/snapshots/${s}`,{method:'DELETE'});if(r.error)throw new Error(r.error);w.done('削除しました');refresh()}catch(e){w.fail(`エラー: ${e.message}`)}};document.getElementById('confirmModal').classList.add('active')}
+function confirmAction(n,a){document.getElementById('confirmTitle').textContent='インスタンスの削除';document.getElementById('confirmMsg').innerHTML=`インスタンス <span class="confirm-name">${esc(n)}</span> を削除しますか？<br>この操作は取り消せません。`;document.getElementById('confirmBtn').className='btn btn-danger';document.getElementById('confirmBtn').onclick=async()=>{closeModals();const w=toastWorking(`${n} を削除中...`);try{const r=await api(`/api/instances/${n}/delete`,{method:'POST'});if(r.error)throw new Error(r.error);w.done('削除しました');refresh()}catch(e){w.fail(`エラー: ${e.message}`)}};document.getElementById('confirmModal').classList.add('active')}
+async function showGpuModal(instName){document.getElementById('gpuInstance').value=instName;document.getElementById('gpuCurrentList').innerHTML='<div class="overview-empty">読み込み中...</div>';document.getElementById('gpuAvailableList').innerHTML='<div class="overview-empty">読み込み中...</div>';document.getElementById('gpuModal').classList.add('active');try{const i=instances.find(x=>x.name===instName),d=(i&&i.devices)||{},gpus=Object.entries(d).filter(([,v])=>v.type==='gpu');document.getElementById('gpuCurrentList').innerHTML=gpus.length?gpus.map(([n,v])=>`<div class="gpu-item gpu-current"><span class="gpu-label">${esc(n)}</span><span class="gpu-desc">${esc(v.gputype||'physical')} / ${esc(v.pci||'all')}</span><span class="gpu-remove" onclick="confirmRemoveGpu('${esc(instName)}','${esc(n)}')">取り外す</span></div>`).join(''):'<div class="overview-empty">GPU がアタッチされていません</div>'}catch(e){document.getElementById('gpuCurrentList').innerHTML=`<div class="overview-empty">エラー: ${esc(e.message)}</div>`}try{const r=await api('/api/gpus'),gpus=r.gpus||[];document.getElementById('gpuAvailableList').innerHTML=gpus.length?gpus.map(g=>`<div class="gpu-item clickable" onclick="confirmAddGpu('${esc(instName)}','${esc(g.pci)}','${esc(g.desc)}')"><span class="gpu-desc">${esc(g.desc)}</span><span class="gpu-pci">${esc(g.pci)}</span></div>`).join(''):'<div class="overview-empty">ホストに GPU が検出されません</div>'}catch(e){document.getElementById('gpuAvailableList').innerHTML=`<div class="overview-empty">エラー: ${esc(e.message)}</div>`}}
+function confirmAddGpu(instName,pci,desc){document.getElementById('confirmTitle').textContent='GPU パススルーの追加';document.getElementById('confirmMsg').innerHTML=`GPU <span class="confirm-name">${esc(desc)}</span> (${esc(pci)}) を <span class="confirm-name">${esc(instName)}</span> に追加しますか？<br>GPU パススルーは即座に有効になります（再起動不要）。`;document.getElementById('confirmBtn').className='btn btn-danger';document.getElementById('confirmBtn').onclick=async()=>{closeModals();const w=toastWorking(`GPU を ${instName} に追加中...`);try{const r=await api(`/api/instances/${instName}/gpu/add`,{method:'POST',body:{pci}});if(r.error)throw new Error(r.error);w.done(r.message||'GPU を追加しました');refresh();setTimeout(()=>showGpuModal(instName),600)}catch(e){w.fail(`エラー: ${e.message}`)}};closeModals();document.getElementById('confirmModal').classList.add('active')}
+function confirmRemoveGpu(instName,deviceName){document.getElementById('confirmTitle').textContent='GPU パススルーの取り外し';document.getElementById('confirmMsg').innerHTML=`GPU デバイス <span class="confirm-name">${esc(deviceName)}</span> を <span class="confirm-name">${esc(instName)}</span> から取り外しますか？`;document.getElementById('confirmBtn').className='btn btn-danger';document.getElementById('confirmBtn').onclick=async()=>{closeModals();const w=toastWorking(`GPU を ${instName} から取り外し中...`);try{const r=await api(`/api/instances/${instName}/gpu/remove`,{method:'POST',body:{deviceName}});if(r.error)throw new Error(r.error);w.done('GPU を取り外しました');refresh();setTimeout(()=>showGpuModal(instName),600)}catch(e){w.fail(`エラー: ${e.message}`)}};closeModals();document.getElementById('confirmModal').classList.add('active')}
+// --- マウントデバイス (disk) の追加・編集・解除 ---
+let mountEditing=null;
+function showMountModal(instName){mountEditing=null;document.getElementById('mountInstance').value=instName;document.getElementById('mountSource').value='';document.getElementById('mountPath').value='';document.getElementById('mountFormLabel').textContent='マウントを追加';document.getElementById('mountSaveBtn').textContent='追加';renderMountCurrentList();document.getElementById('mountModal').classList.add('active')}
+function renderMountCurrentList(){const instName=document.getElementById('mountInstance').value;const i=instances.find(x=>x.name===instName),d=(i&&i.devices)||{};const mounts=Object.entries(d).filter(([,v])=>v.type==='disk');document.getElementById('mountCurrentList').innerHTML=mounts.length?mounts.map(([n,v])=>`<div class="gpu-item gpu-current"><span class="gpu-label">${esc(n)}</span><span class="gpu-desc">${esc(v.source||'-')} → ${esc(v.path||'-')}</span><span class="gpu-remove" onclick="editMount('${esc(n)}')">編集</span><span class="gpu-remove" style="margin-left:8px" onclick="confirmRemoveMount('${esc(instName)}','${esc(n)}')">取り外す</span></div>`).join(''):'<div class="overview-empty">マウントデバイスはありません</div>'}
+function editMount(devName){const i=instances.find(x=>x.name===document.getElementById('mountInstance').value);const v=((i&&i.devices)||{})[devName];if(!v)return;mountEditing=devName;document.getElementById('mountSource').value=v.source||'';document.getElementById('mountPath').value=v.path||'';document.getElementById('mountFormLabel').textContent=`マウントを編集 (${devName})`;document.getElementById('mountSaveBtn').textContent='保存'}
+async function saveMount(){const instName=document.getElementById('mountInstance').value;const source=document.getElementById('mountSource').value.trim(),mpath=document.getElementById('mountPath').value.trim();if(!source.startsWith('/')||!mpath.startsWith('/')){toast('ホスト側・コンテナ側ともに / から始まる絶対パスで入力してください','error');return}closeModals();const editing=mountEditing;const w=toastWorking(editing?'マウントを更新中...':'マウントを追加中...');try{const r=await api(`/api/instances/${encodeURIComponent(instName)}/mount/add`,{method:'POST',body:{source,path:mpath,deviceName:editing||undefined}});if(r.error)throw new Error(r.error);w.done(r.message||'マウントを設定しました');refresh();askMountRestart(instName,r.running)}catch(e){w.fail(`エラー: ${e.message}`)}}
+function confirmRemoveMount(instName,deviceName){closeModals();document.getElementById('confirmTitle').textContent='マウントの取り外し';document.getElementById('confirmMsg').innerHTML=`マウントデバイス <span class="confirm-name">${esc(deviceName)}</span> を <span class="confirm-name">${esc(instName)}</span> から取り外しますか？`;document.getElementById('confirmBtn').className='btn btn-danger';document.getElementById('confirmBtn').onclick=async()=>{closeModals();const w=toastWorking(`マウント ${deviceName} を取り外し中...`);try{const r=await api(`/api/instances/${encodeURIComponent(instName)}/mount/remove`,{method:'POST',body:{deviceName}});if(r.error)throw new Error(r.error);w.done(r.message||'取り外しました');refresh();askMountRestart(instName,r.running)}catch(e){w.fail(`エラー: ${e.message}`)}};document.getElementById('confirmModal').classList.add('active')}
+function askMountRestart(instName,running){if(!running)return;document.getElementById('confirmTitle').textContent='コンテナの再起動';document.getElementById('confirmMsg').innerHTML=`マウント設定を有効にするには再起動が必要です。<br><span class="confirm-name">${esc(instName)}</span> を再起動しますか？`;document.getElementById('confirmBtn').className='btn btn-primary';document.getElementById('confirmBtn').onclick=()=>{closeModals();action(instName,'restart')};document.getElementById('confirmModal').classList.add('active')}
+// --- アプリ一覧 ---
+let appsData=[],dockerContainers=[],dtvStatus={};
+async function loadApps(){try{const r=await api('/api/apps');appsData=r.apps||[];dockerContainers=r.dockerContainers||[]}catch(e){appsData=[];dockerContainers=[]}try{dtvStatus=await api('/api/dtv/status')}catch(e){dtvStatus={}}renderApps()}
+function appTargetRow(app,r){
+  // 「解除」は登録情報のみを取り除く。どの状態（起動可・未インストール・停止中）でも出す。
+  // スナップショット復元などで実態が無くなった登録をカードから掃除するため。
+  const unreg=`<button class="btn btn-ghost btn-sm" onclick="confirmUnregisterApp('${esc(app.id)}','${esc(r.container)}')">解除</button>`;
+  let action;
+  if(r.running){
+    if(r.installed){
+      action=(r.url
+        ?`<a class="btn btn-primary btn-sm" href="${esc(r.url)}" target="_blank" rel="noopener">起動</a>`
+        :`<span class="app-empty">Tailnet URL を取得できません</span>`)+unreg;
+    }else{
+      action=`<button class="btn btn-primary btn-sm" onclick="confirmInstallApp('${esc(app.id)}','${esc(r.container)}')">インストール</button>`+unreg;
+    }
+  }else{
+    action=`<span class="badge badge-stopped">停止中</span>`+unreg;
+  }
+  return `<div class="app-target"><span class="app-target-name" title="${esc(r.container)}">${esc(r.container)}</span>${action}</div>`;
+}
+function renderApps(){
+  const panel=document.getElementById('appList');
+  if(!panel)return;
+  const prev={};document.querySelectorAll('.app-row select').forEach(s=>prev[s.id]=s.value);
+  const running=instances.filter(i=>i.status==='Running');
+  panel.innerHTML=appsData.map(app=>{
+    const selId=`sel-${esc(app.id)}`;
+    const pool=app.requiresDocker?dockerContainers:running;
+    const emptyMsg=app.requiresDocker?'Dockerが動作する稼働中コンテナがありません':'稼働中のコンテナがありません';
+    // dockerContainers はサーバーから文字列配列で届くため name 抽出は両対応する。
+    const opts=pool.length?pool.map(i=>{const n=(typeof i==='string')?i:i.name;return `<option value="${esc(n)}">${esc(n)}</option>`}).join(''):`<option value="">${emptyMsg}</option>`;
+    const regs=(app.containers||[]).length?(app.containers||[]).map(r=>appTargetRow(app,r)).join(''):'<div class="app-empty">コンテナを選んで「登録」を押してください</div>';
+    return `<div class="app-block"><div class="app-name">${esc(app.label)}${app.requiresDocker?' <span class="app-empty">(Docker)</span>':''}</div><div class="app-row"><select id="${selId}">${opts}</select><button class="btn btn-ghost btn-sm" onclick="registerApp('${esc(app.id)}')">登録</button></div><div class="app-registered">${regs}</div></div>`;
+  }).join('')+renderKonomiBlock();
+  appsData.forEach(app=>{const s=document.getElementById(`sel-${app.id}`);if(s&&prev[s.id]&&[...s.options].some(o=>o.value===prev[s.id]))s.value=prev[s.id]});
+}
+async function registerApp(appId){
+  const s=document.getElementById('sel-'+appId);
+  const c=s?s.value:'';if(!c){toast('稼働中のコンテナがありません','error');return}
+  const label=(appsData.find(a=>a.id===appId)||{}).label||appId;
+  const w=toastWorking(`${c} を ${label} に登録中...`);
+  try{
+    const r=await api(`/api/apps/${encodeURIComponent(appId)}/register`,{method:'POST',body:{container:c}});
+    if(r.error)throw new Error(r.error);
+    w.done(r.message||'登録しました');
+    await refresh();
+  }catch(e){w.fail(`エラー: ${e.message}`)}
+}
+function confirmInstallApp(appId,container){
+  const label=(appsData.find(a=>a.id===appId)||{}).label||appId;
+  document.getElementById('confirmTitle').textContent=`${label} インストール`;
+  document.getElementById('confirmMsg').innerHTML=`<span class="confirm-name">${esc(container)}</span> に ${esc(label)} をインストールしますか？<br>インストールスクリプトがコンテナ内で実行されます。`;
+  document.getElementById('confirmBtn').className='btn btn-primary';
+  document.getElementById('confirmBtn').onclick=()=>{closeModals();doInstallApp(appId,container)};
+  document.getElementById('confirmModal').classList.add('active');
+}
+function confirmUnregisterApp(appId,container){
+  const label=(appsData.find(a=>a.id===appId)||{}).label||appId;
+  document.getElementById('confirmTitle').textContent=`${label} 登録解除`;
+  document.getElementById('confirmMsg').innerHTML=`<span class="confirm-name">${esc(container)}</span> の ${esc(label)} 登録を解除しますか？<br>登録情報のみを削除します。インストールされたアプリ本体は削除しません。`;
+  document.getElementById('confirmBtn').className='btn btn-danger';
+  document.getElementById('confirmBtn').onclick=async()=>{closeModals();const w=toastWorking(`${container} を ${label} から解除中...`);try{const r=await api(`/api/apps/${encodeURIComponent(appId)}/unregister`,{method:'POST',body:{container}});if(r.error)throw new Error(r.error);w.done(r.message||'解除しました');await refresh()}catch(e){w.fail(`エラー: ${e.message}`)}};
+  document.getElementById('confirmModal').classList.add('active');
+}
+async function doInstallApp(appId,container){
+  const label=(appsData.find(a=>a.id===appId)||{}).label||appId;
+  const panel=document.getElementById('createProgressPanel');panel.classList.add('active');
+  document.getElementById('cpPanelTitle').textContent='アプリ インストール';
+  document.getElementById('cpInstanceName').textContent=`${label} @ ${container}`;
+  document.getElementById('createProgressLog').innerHTML='';
+  document.getElementById('cpStatusText').textContent='インストール中...';
+  document.getElementById('cpSpinner').style.display='';
+  try{
+    const res=await fetch(`/api/apps/${encodeURIComponent(appId)}/install/stream`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({container})});
+    if(!res.ok){const err=await res.json();throw new Error(err.error||'Install failed')}
+    const reader=res.body.getReader();const decoder=new TextDecoder();let buffer='',errMsg=null,evt='';
+    while(true){const{done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const lines=buffer.split('\n');buffer=lines.pop();for(const line of lines){if(line.startsWith('event:')){evt=line.slice(6).trim()}else if(line.startsWith('data:')){try{const d=JSON.parse(line.slice(5));if(d.message)appendCreateLog(d.message);if(evt==='error'&&d.error)errMsg=d.error}catch(e){}}}}
+    if(errMsg)throw new Error(errMsg);
+    finishCreateProgress(true,'インストール完了');
+  }catch(e){
+    appendCreateLog('エラー: '+e.message);
+    finishCreateProgress(false,'エラー: '+e.message);
+  }
+}
+// --- KonomiTV (DTV) セットアップ ---
+// ほかのアプリと異なりコンテナ選択は行わない。ホスト側ドライバ導入 →
+// 専用コンテナ作成 → コンテナ内アプリ一式 → 管理ダッシュボード、の順で実行する。
+function renderKonomiBlock(){
+  const c=(dtvStatus&&dtvStatus.container)||'';
+  const installed=!!(dtvStatus&&dtvStatus.manageInstalled);
+  const status=c?(dtvStatus.exists===false?`対象コンテナ: ${esc(c)}（未作成）`:`対象コンテナ: ${esc(c)}`):'未作成 — 「コンテナ作成」を実行してください';
+  // 普段使うのは DTV管理 のみ。インストール済みなら MagicDNS 名でのリンクに切り替える。
+  const manageBtn=(installed&&c)
+    ?`<a class="btn btn-primary btn-sm" href="http://${esc(c)}/" target="_blank" rel="noopener">DTV管理</a>`
+    :`<button class="btn btn-primary btn-sm" onclick="confirmDtvManage()">DTV管理</button>`;
+  return `<div class="app-block"><div class="app-name">KonomiTV</div><div class="dtv-btns"><button class="btn btn-ghost btn-sm" onclick="importDtvBackup()">バックアップをインポート</button><button class="btn btn-ghost btn-sm" onclick="confirmDtvDriver()">px4_drvインストール</button><button class="btn btn-ghost btn-sm" onclick="showDtvCreate()">コンテナ作成</button><button class="btn btn-ghost btn-sm" onclick="confirmDtvAppInstall()">アプリインストール</button>${manageBtn}</div><div class="app-empty">${status}</div><div class="checkbox-note">px4_drvインストール → コンテナ作成 → アプリインストール → DTV管理 の順で実行します</div><div style="margin-top:10px"><button class="btn btn-ghost btn-sm" onclick="showDtvSelect()">対象コンテナ変更</button></div></div>`;
+}
+function askConfirm(title,msg,fn,okClass='btn-primary'){
+  document.getElementById('confirmTitle').textContent=title;
+  document.getElementById('confirmMsg').innerHTML=msg;
+  document.getElementById('confirmBtn').className='btn '+okClass;
+  document.getElementById('confirmBtn').onclick=()=>{closeModals();fn()};
+  document.getElementById('confirmModal').classList.add('active');
+}
+async function confirmDtvStatus(){
+  try{const st=await api('/api/dtv/status');if(st&&st.container)dtvStatus=st}catch(e){}
+}
+async function confirmDtvDriver(){
+  askConfirm('px4_drv インストール','ホストにチューナードライバ (<span class="confirm-name">px4_drv</span>) をインストールします。<br>~/dtv に mirakc-edcb-konomitv リポジトリを取得し、ホストOSに合ったスクリプト (CachyOS/Arch: tuner-lxd-cachyos.sh / Ubuntu: tuner-lxd.sh) のドライバ部分のみ実行します。',async()=>{
+    await runDtvStream('/api/dtv/driver/stream',{},'KonomiTV セットアップ','px4_drv ドライバ @ ホスト');
+  });
+}
+// 「バックアップをインポート」: konomitv-backup-日付.tar.gz を選択して
+// ~/workspace/lxd-data/konomitv-backup へ展開する（既存データは上書き）。
+function importDtvBackup(){
+  const input=document.createElement('input');
+  input.type='file';
+  input.accept='.tar.gz,application/gzip';
+  input.style.display='none';
+  document.body.appendChild(input);
+  input.onchange=()=>{
+    const f=input.files&&input.files[0];
+    input.remove();
+    if(!f)return;
+    if(!/^konomitv-backup-.+\.tar\.gz$/.test(f.name)){
+      toast('konomitv-backup-日付.tar.gz という名前のファイルを選択してください','error');
+      return;
+    }
+    askConfirm('KonomiTV バックアップ インポート',`<span class="confirm-name">${esc(f.name)}</span> を <span class="confirm-name">~/workspace/lxd-data/konomitv-backup</span> に展開します。<br>既存のバックアップは上書きされます。`,()=>doImportDtvBackup(f));
+  };
+  input.click();
+}
+async function doImportDtvBackup(file){
+  const panel=document.getElementById('createProgressPanel');panel.classList.add('active');
+  document.getElementById('cpPanelTitle').textContent='KonomiTV バックアップ インポート';
+  document.getElementById('cpInstanceName').textContent=file.name;
+  document.getElementById('createProgressLog').innerHTML='';
+  document.getElementById('cpStatusText').textContent='アップロード中...';
+  document.getElementById('cpSpinner').style.display='';
+  try{
+    const res=await fetch('/api/dtv/backup/import',{method:'POST',headers:{'Content-Type':'application/gzip'},body:file});
+    if(!res.ok){const err=await res.json().catch(()=>({}));throw new Error(err.error||'アップロードに失敗しました')}
+    const reader=res.body.getReader();const decoder=new TextDecoder();let buffer='',errMsg=null,evt='';
+    while(true){const{done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const lines=buffer.split('\n');buffer=lines.pop();for(const line of lines){if(line.startsWith('event:')){evt=line.slice(6).trim()}else if(line.startsWith('data:')){try{const d=JSON.parse(line.slice(5));if(d.message)appendCreateLog(d.message);if(evt==='error'&&d.error)errMsg=d.error}catch(e){}}}}
+    if(errMsg)throw new Error(errMsg);
+    finishCreateProgress(true,'インポート完了');
+  }catch(e){
+    appendCreateLog('エラー: '+e.message);
+    finishCreateProgress(false,'エラー: '+e.message);
+  }
+}
+function showDtvCreate(){
+  if(!dtvStatus.container)void confirmDtvStatus();
+  document.getElementById('dtvName').value='konomitv';
+  document.getElementById('dtvUseAuthkey').checked=true;
+  document.getElementById('dtvAuthkeyGroup').style.display='';
+  document.getElementById('dtvAuthkey').value='';
+  document.getElementById('dtvSnapTs').checked=true;
+  document.getElementById('dtvUsb').checked=true;
+  document.getElementById('dtvSnapTuner').checked=true;
+  document.getElementById('dtvCreateModal').classList.add('active');
+}
+async function doDtvCreate(){
+  const n=document.getElementById('dtvName').value.trim();
+  if(!n){toast('コンテナ名を入力してください','error');return}
+  const useAuthkey=document.getElementById('dtvUseAuthkey').checked;
+  const authkey=(document.getElementById('dtvAuthkey').value||'').trim();
+  if(useAuthkey&&!authkey){toast('Tailscale の authkey を入力してください','error');return}
+  const body={name:n,useAuthkey,authkey,snapTailscale:document.getElementById('dtvSnapTs').checked,usbPassthrough:document.getElementById('dtvUsb').checked,snapTuner:document.getElementById('dtvSnapTuner').checked};
+  closeModals();
+  await runDtvStream('/api/dtv/container/stream',body,'KonomiTV セットアップ',`コンテナ作成: ${n}`);
+}
+async function confirmDtvAppInstall(){
+  await confirmDtvStatus();
+  const c=dtvStatus&&dtvStatus.container;
+  if(!c){toast('先に「コンテナ作成」を実行してください','error');return}
+  askConfirm('KonomiTV アプリ インストール',`<span class="confirm-name">${esc(c)}</span> 内で install-mirakc-edcb-konomitv.sh を実行します。<br>スクリプトが未取得（TunerOK スナップショット復元直後など）の場合は自動ダウンロードします。<br>B-CAS キー入力などの対話操作が必要なため、ターミナルが開きます。`,()=>openTerminal(c,'test -f ~/install-mirakc-edcb-konomitv.sh || { echo "スクリプトが見つからないため GitHub から取得します..."; curl -fsSL -o ~/install-mirakc-edcb-konomitv.sh https://raw.githubusercontent.com/hirogura/mirakc-edcb-konomitv/main/install-mirakc-edcb-konomitv.sh && chmod +x ~/install-mirakc-edcb-konomitv.sh; }; bash ~/install-mirakc-edcb-konomitv.sh'));
+}
+async function confirmDtvManage(){
+  await confirmDtvStatus();
+  const c=dtvStatus&&dtvStatus.container;
+  if(!c){toast('先に「コンテナ作成」を実行してください','error');return}
+  askConfirm('DTV管理ダッシュボード',`<span class="confirm-name">${esc(c)}</span> 内に DTV管理ダッシュボードをインストールしますか？<br>ポート 80 で HTTP サーバーを起動します。`,async()=>{
+    await runDtvStream('/api/dtv/manage/stream',{container:c},'DTV管理 インストール',c);
+  });
+}
+// 「対象コンテナ変更」: 稼働中コンテナの一覧を表示し、選択したものを
+// DTV セットアップの対象コンテナとして登録する。チューナーOK の既存
+// コンテナがある環境で、以降のアプリインストール等をそちらに対して行うためのもの。
+async function showDtvSelect(){
+  const el=document.getElementById('dtvContainerList');
+  el.innerHTML='<div class="overview-empty">読み込み中...</div>';
+  document.getElementById('dtvSelectModal').classList.add('active');
+  try{
+    await confirmDtvStatus();
+    const running=instances.filter(i=>i.status==='Running');
+    if(!running.length){el.innerHTML='<div class="overview-empty">稼働中のコンテナがありません</div>';return}
+    const cur=(dtvStatus&&dtvStatus.container)||'';
+    el.innerHTML=running.map(i=>`<div class="gpu-item clickable${i.name===cur?' gpu-current':''}" onclick="selectDtvContainer('${esc(i.name)}')"><span class="gpu-desc">${esc(i.name)}</span>${badmark('Tailscale',!!i.tailscale)}${badmark('Docker',!!i.docker)}${i.name===cur?'<span class="gpu-label">対象</span>':''}</div>`).join('');
+  }catch(e){
+    el.innerHTML=`<div class="overview-empty">エラー: ${esc(e.message)}</div>`;
+  }
+}
+async function selectDtvContainer(name){
+  closeModals();
+  const w=toastWorking(`対象コンテナを ${name} に変更中...`);
+  try{
+    const r=await api('/api/dtv/container/select',{method:'POST',body:{container:name}});
+    if(r.error)throw new Error(r.error);
+    w.done(r.message||'変更しました');
+    dtvStatus.container=name;
+    renderApps();
+  }catch(e){w.fail(`エラー: ${e.message}`)}
+}
+async function runDtvStream(url,body,title,target){
+  const panel=document.getElementById('createProgressPanel');panel.classList.add('active');
+  document.getElementById('cpPanelTitle').textContent=title;
+  document.getElementById('cpInstanceName').textContent=target;
+  document.getElementById('createProgressLog').innerHTML='';
+  document.getElementById('cpStatusText').textContent='実行中...';
+  document.getElementById('cpSpinner').style.display='';
+  try{
+    const res=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+    if(!res.ok){const err=await res.json();throw new Error(err.error||'Request failed')}
+    const reader=res.body.getReader();const decoder=new TextDecoder();let buffer='',errMsg=null,evt='';
+    while(true){const{done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const lines=buffer.split('\n');buffer=lines.pop();for(const line of lines){if(line.startsWith('event:')){evt=line.slice(6).trim()}else if(line.startsWith('data:')){try{const d=JSON.parse(line.slice(5));if(d.message)appendCreateLog(d.message);if(evt==='error'&&d.error)errMsg=d.error}catch(e){}}}}
+    if(errMsg)throw new Error(errMsg);
+    finishCreateProgress(true,'完了');
+    return true;
+  }catch(e){
+    appendCreateLog('エラー: '+e.message);
+    finishCreateProgress(false,'エラー: '+e.message);
+    return false;
+  }
+}
+function closeModals(){document.querySelectorAll('.modal-overlay').forEach(m=>m.classList.remove('active'))}
+document.querySelectorAll('.modal-overlay').forEach(m=>{m.addEventListener('click',e=>{if(e.target===m)closeModals()})});
+
+// --- Terminal (xterm.js + WebSocket) ---
+let term=null, termWs=null, termAddonFit=null, termRunCmd=null, termTarget=null;
+function openTerminal(name,runCmd){
+  if(termWs){termWs.close();termWs=null}
+  if(term){term.dispose();term=null}
+  termTarget=name;termRunCmd=runCmd||null;
+  const panel=document.getElementById('terminalPanel');
+  panel.classList.add('active');
+  document.getElementById('termInstanceName').textContent=runCmd?`${name}（スクリプト実行中）`:name;
+  const container=document.getElementById('terminalContainer');
+  container.innerHTML='';
+  term=new Terminal({cursorBlink:true,fontSize:14,fontFamily:"'SF Mono',Consolas,'Courier New',monospace",theme:{background:'#0d1117',foreground:'#c9d1d9',cursor:'#58a6ff',selectionBackground:'rgba(56,139,253,0.4)',black:'#0d1117',red:'#f85149',green:'#3fb950',yellow:'#d29922',blue:'#58a6ff',magenta:'#bc8cff',cyan:'#39c5cf',white:'#c9d1d9',brightBlack:'#6e7681',brightRed:'#f85149',brightGreen:'#3fb950',brightYellow:'#d29922',brightBlue:'#58a6ff',brightMagenta:'#bc8cff',brightCyan:'#56d4dd',brightWhite:'#f0f6fc'}});
+  termAddonFit=new FitAddon.FitAddon();
+  term.loadAddon(termAddonFit);
+  term.open(container);
+  requestAnimationFrame(()=>{termAddonFit.fit();connectTermWs(name)});
+}
+function connectTermWs(name){
+  const proto=location.protocol==='https:'?'wss:':'ws:';
+  let wsUrl=`${proto}//${location.host}/ws/terminal?instance=${encodeURIComponent(name)}&cols=${term.cols}&rows=${term.rows}`;
+  if(termRunCmd){
+    const b64=btoa(unescape(encodeURIComponent(termRunCmd))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    wsUrl+=`&run=${encodeURIComponent(b64)}`;
+  }
+  termWs=new WebSocket(wsUrl);
+  term.onData(d=>{if(termWs&&termWs.readyState===WebSocket.OPEN)termWs.send(JSON.stringify({type:'input',data:d}))});
+  term.onResize(({cols,rows})=>{if(termWs&&termWs.readyState===WebSocket.OPEN)termWs.send(JSON.stringify({type:'resize',cols,rows}))});
+  termWs.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.type==='output')term.write(m.data);if(m.type==='exit')term.write('\r\n[セッション終了]\r\n')}catch(ex){}};
+  termWs.onclose=()=>{if(term)term.write('\r\n[接続が切断されました]\r\n')};
+}
+function termFit(){
+  if(termAddonFit&&term){
+    termAddonFit.fit();
+    if(termWs&&termWs.readyState===WebSocket.OPEN){
+      termWs.send(JSON.stringify({type:'resize',cols:term.cols,rows:term.rows}));
+    }
+  }
+}
+async function resetTerminal(){
+  const name=termTarget;
+  if(!name)return;
+  try{await fetch(`/api/terminal/reset/${encodeURIComponent(name)}`,{method:'POST'})}catch(e){}
+  if(termWs){termWs.close();termWs=null}
+  if(term){term.dispose();term=null}
+  termAddonFit=null;
+  openTerminal(name,termRunCmd);
+}
+function closeTerminal(){
+  document.getElementById('terminalPanel').classList.remove('active');
+  if(termWs){termWs.close();termWs=null}
+  if(term){term.dispose();term=null}
+  termAddonFit=null;
+  termRunCmd=null;termTarget=null;
+}
+// --- 現在のターミナル (別 PC からの進行状況確認用) ---
+let activeTermSessions=[],termListTimer=null;
+function stripAnsi(t){return t.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g,'').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g,'').replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'')}
+async function showTerminals(){
+  document.getElementById('terminalsModal').classList.add('active');
+  await refreshTerminals();
+  if(termListTimer)clearInterval(termListTimer);
+  termListTimer=setInterval(()=>{if(!document.getElementById('terminalsModal').classList.contains('active')){clearInterval(termListTimer);termListTimer=null}else{refreshTerminals()}},5000);
+}
+async function refreshTerminals(){
+  const el=document.getElementById('terminalsList');
+  el.innerHTML='<div class="overview-empty">読み込み中...</div>';
+  try{
+    const r=await api('/api/terminals');
+    const ss=r.sessions||[];
+    activeTermSessions=ss;
+    if(!ss.length){el.innerHTML='<div class="overview-empty">アクティブなターミナルセッションはありません</div>';return}
+    el.innerHTML=ss.map((s,i)=>{
+      const st=s.clients>0?'<span class="badge badge-running">接続中</span>':'<span class="badge badge-other">切断中</span>';
+      const cmd=s.runCmd?`<div class="checkbox-note" style="margin-top:4px;word-break:break-all">${esc(s.runCmd)}</div>`:'';
+      const tail=s.tail?`<div class="term-tail">${esc(stripAnsi(s.tail))}</div>`:'';
+      return `<div class="term-session"><span class="gpu-desc"><span class="inst-name">${esc(s.instance||'(不明)')}</span> ${st} <span class="gpu-pci">開始: ${formatDate(s.startedAt)}</span>${cmd}${tail}</span><button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="joinTerminal(${i})">接続</button></div>`;
+    }).join('');
+  }catch(e){
+    el.innerHTML=`<div class="overview-empty">エラー: ${esc(e.message)}</div>`;
+  }
+}
+function joinTerminal(i){
+  const s=activeTermSessions[i];
+  if(!s)return;
+  closeModals();
+  openTerminal(s.instance,s.runCmd||null);
+}
+(function(){
+  const handle=document.getElementById('termDragHandle');
+  const panel=document.getElementById('terminalPanel');
+  let dragging=false,startY=0,startH=0;
+  handle.addEventListener('mousedown',e=>{
+    dragging=true;startY=e.clientY;startH=panel.offsetHeight;
+    document.body.style.cursor='ns-resize';document.body.style.userSelect='none';
+    e.preventDefault();
+  });
+  document.addEventListener('mousemove',e=>{
+    if(!dragging)return;
+    const h=Math.max(100,Math.min(window.innerHeight-50,startH+(startY-e.clientY)));
+    panel.style.height=h+'px';
+    if(termAddonFit&&term)termAddonFit.fit();
+  });
+  document.addEventListener('mouseup',()=>{
+    if(!dragging)return;dragging=false;
+    document.body.style.cursor='';document.body.style.userSelect='';
+  });
+})();
+
+refresh();loadImages();
+</script>
+</body>
+</html>

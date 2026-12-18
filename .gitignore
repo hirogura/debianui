@@ -1,0 +1,31 @@
+# --- Python ---
+venv/
+__pycache__/
+*.pyc
+
+# --- 個人情報・サーバー情報を含むランタイムデータ(絶対にコミットしない) ---
+# ピン留めしたTailnetホスト名・IPなどが含まれる
+fleet_pins.json*
+debianui-fleet-*.json
+*.local.json
+
+# --- 同梱アプリの生成物 (ソースはコミットする) ---
+node_modules/
+dist/
+build/
+
+# --- ログ・一時ファイル ---
+*.log
+*.pid
+*.swp
+.DS_Store
+
+# --- 秘密鍵・認証情報の誤コミット防止 ---
+.env
+.env.*
+*.key
+*.pem
+*.p12
+id_rsa*
+credentials*.json
+*token*.json

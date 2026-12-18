@@ -1,0 +1,4069 @@
+#!/usr/bin/env node
+'use strict';
+
+const express = require('express');
+const multer = require('multer');
+const mime = require('mime-types');
+const archiver = require('archiver');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const http = require('http');
+const WebSocket = require('ws');
+const { execFile, execFileSync } = require('child_process');
+
+const PORT = parseInt(process.env.PORT || '__PORT__', 10);
+const OO_PORT = parseInt(process.env.ONLYOFFICE_PORT || '__OO_PORT__', 10);
+const WEB_PORT = parseInt(process.env.WEB_SERVER_PORT || '3358', 10);
+const HOST = '127.0.0.1';
+const ROOT_DIR = path.resolve(process.env.ROOT_DIR || '__ROOT_DIR__');
+const ONLYOFFICE_URL = (process.env.ONLYOFFICE_URL || '').replace(/\/+$/, '');
+const ONLYOFFICE_SECRET = process.env.ONLYOFFICE_SECRET || '__OO_SECRET__';
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+const OO_DIR = '/opt/onlyoffice';
+const OO_COMPOSE_FILE = path.join(OO_DIR, 'docker-compose.yml');
+const OO_SERVICE_NAME = 'selfex';
+const FONT_DIR = path.join(ROOT_DIR, 'Fonts');
+const FF_SCRIPT = path.join(__dirname, '..', 'add-fonts.sh');
+const { spawn } = require('child_process');
+const PKG = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+
+function sh(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, {
+      timeout: opts.timeout || 30000,
+      maxBuffer: 20 * 1024 * 1024,
+      cwd: opts.cwd
+    }, (err, stdout, stderr) => {
+      if (err) { err.stdout = stdout; err.stderr = stderr; return reject(err); }
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+/* ── OS 判別（Debian 系 / Arch 系 = CachyOS 含む）とパッケージ導入 ── */
+let OS_INFO = null;
+function osInfo() {
+  if (OS_INFO) return OS_INFO;
+  const info = { id: '', like: '', isArch: false };
+  try {
+    const txt = fs.readFileSync('/etc/os-release', 'utf8');
+    for (const line of txt.split('\n')) {
+      const m = line.match(/^(ID|ID_LIKE)=(.*)$/);
+      if (!m) continue;
+      const v = m[2].trim().replace(/^"|"$/g, '').toLowerCase();
+      if (m[1] === 'ID') info.id = v; else info.like = v;
+    }
+  } catch (e) {}
+  if (info.id === 'arch' || info.id === 'cachyos' ||
+      /\barch\b/.test(info.like) || /\bcachyos\b/.test(info.like)) {
+    info.isArch = true;
+  } else {
+    try { if (fs.existsSync('/usr/bin/pacman')) info.isArch = true; } catch (e) {}
+  }
+  OS_INFO = info;
+  return info;
+}
+
+/* ディストリビューションに応じたパッケージ導入。Debian 系は apt、Arch 系は pacman。 */
+async function pkgInstall(pkgs, opts = {}) {
+  const names = Array.isArray(pkgs) ? pkgs : [pkgs];
+  const timeout = opts.timeout || 1800000;
+  if (osInfo().isArch) {
+    const map = { samba: 'samba', sshpass: 'sshpass', rsync: 'rsync', docker: 'docker', 'docker-compose': 'docker-compose', openssh: 'openssh' };
+    await sh('pacman', ['-S', '--needed', '--noconfirm'].concat(names.map(n => map[n] || n)), { timeout });
+  } else {
+    await sh('apt-get', ['update'], { timeout: 600000 });
+    await sh('bash', ['-c', 'DEBIAN_FRONTEND=noninteractive apt-get install -y ' + names.join(' ')], { timeout });
+  }
+}
+
+function pkgInstallHint(pkg) {
+  return osInfo().isArch ? ('sudo pacman -S ' + pkg) : ('sudo apt install ' + pkg);
+}
+
+async function ooHealthy() {
+  try {
+    const r = await fetch('http://127.0.0.1:' + OO_PORT + '/healthcheck', { signal: AbortSignal.timeout(2500) });
+    return (await r.text()).trim() === 'true';
+  } catch (e) { return false; }
+}
+
+async function ooContainerRunning() {
+  try {
+    const r = await sh('docker', ['ps', '--filter', 'name=onlyoffice', '--filter', 'status=running', '-q'], { timeout: 15000 });
+    return r.stdout.trim().length > 0;
+  } catch (e) { return false; }
+}
+
+async function ooComposeCommand() {
+  try { await sh('docker', ['compose', 'version'], { timeout: 20000 }); return { cmd: 'docker', baseArgs: ['compose'] }; }
+  catch (e) {}
+  try { await sh('docker-compose', ['version'], { timeout: 20000 }); return { cmd: 'docker-compose', baseArgs: [] }; } catch (e) {}
+  throw new Error('docker compose プラグインが見つかりません');
+}
+
+async function ooDockerDaemonReady(deadlineMs) {
+  const deadline = Date.now() + deadlineMs;
+  while (Date.now() < deadline) {
+    try { await sh('docker', ['info'], { timeout: 10000 }); return true; } catch (e) {}
+    await new Promise(r => setTimeout(r, 3000));
+  }
+  return false;
+}
+
+/* Docker デーモン起動失敗時の診断情報。UI に原因を表示するため末尾に絞って返す */
+async function ooDockerDiag() {
+  const parts = [];
+  try {
+    const r = await sh('systemctl', ['is-active', 'docker', 'containerd'], { timeout: 10000 });
+    parts.push('[systemctl] docker/containerd: ' + r.stdout.trim().split('\n').join(' '));
+  } catch (e) {
+    const out = ((e.stdout || '') + '\n' + (e.message || '')).trim();
+    if (out) parts.push('[systemctl] ' + out.split('\n').join(' ').slice(0, 200));
+  }
+  try {
+    const r = await sh('journalctl', ['-u', 'docker', '--no-pager', '-n', '20'], { timeout: 15000 });
+    const lines = r.stdout.trim().split('\n').slice(-12).join('\n');
+    if (lines) parts.push('[journalctl -u docker]\n' + lines);
+  } catch (e) {}
+  try {
+    await sh('docker', ['info'], { timeout: 15000 });
+  } catch (e) {
+    const msg = ((e.stderr || e.stdout || e.message || '') + '').trim().split('\n').slice(-5).join('\n');
+    if (msg) parts.push('[docker info]\n' + msg);
+  }
+  const hint = '対処のヒント: sudo systemctl status docker / sudo journalctl -u docker で詳細を確認してください';
+  return (parts.length ? parts.join('\n') : '診断情報を取得できませんでした') + '\n' + hint;
+}
+
+function ooReadComposeSecret() {
+  try {
+    const m = fs.readFileSync(OO_COMPOSE_FILE, 'utf8').match(/JWT_SECRET:\s*"([^"]+)"/);
+    return m ? m[1] : '';
+  } catch (e) { return ''; }
+}
+
+/* 実行時に有効なシークレットを解決: 環境変数 > コンテナ側 (docker-compose.yml) > 既定値 */
+function ooActiveSecret() {
+  if (process.env.ONLYOFFICE_SECRET) return ONLYOFFICE_SECRET;
+  return ooReadComposeSecret() || ONLYOFFICE_SECRET;
+}
+
+function ooServerSecretFile() {
+  return path.join(__dirname, 'server.js');
+}
+
+function ooCurrentServerSecret() {
+  try {
+    const m = fs.readFileSync(ooServerSecretFile(), 'utf8')
+      .match(/const ONLYOFFICE_SECRET = process\.env\.ONLYOFFICE_SECRET \|\| '([^']*)'/);
+    return m ? m[1] : ONLYOFFICE_SECRET;
+  } catch (e) { return ONLYOFFICE_SECRET; }
+}
+
+function ooSetServerSecret(secret) {
+  const file = ooServerSecretFile();
+  let src = fs.readFileSync(file, 'utf8');
+  src = src.replace(/const ONLYOFFICE_SECRET = process\.env\.ONLYOFFICE_SECRET \|\| '[^']*'/,
+    "const ONLYOFFICE_SECRET = process.env.ONLYOFFICE_SECRET || '" + secret + "'");
+  fs.writeFileSync(file, src);
+}
+
+function ooEditorUrl(req) {
+  if (ONLYOFFICE_URL) return ONLYOFFICE_URL;
+  const proto = publicProto(req);
+  const host = publicHost(req);
+  return proto + '://' + swapPort(host, OO_PORT);
+}
+
+/* ── 実行環境チェック（LXD コンテナ / Nesting 判定） ── */
+async function ooDevLxdInfo() {
+  try {
+    if (!fs.existsSync('/dev/lxd/sock')) return null;
+    const out = (await sh('curl', ['-sf', '--max-time', '3', '--unix-socket', '/dev/lxd/sock', 'http://local/1.0'], { timeout: 8000 })).stdout;
+    return JSON.parse(out);
+  } catch (e) { return null; }
+}
+
+function ooReadAttrCurrent() {
+  for (const f of ['/proc/self/attr/current', '/proc/self/attr/apparmor/current']) {
+    try { const v = fs.readFileSync(f, 'utf8').trim(); if (v) return v; } catch (e) {}
+  }
+  return '';
+}
+
+function ooHasCapSysAdmin() {
+  try {
+    const m = fs.readFileSync('/proc/self/status', 'utf8').match(/^CapEff:\s*([0-9a-f]+)/m);
+    if (!m) return null;
+    return ((BigInt('0x' + m[1]) >> BigInt(21)) & BigInt(1)) === BigInt(1);
+  } catch (e) { return null; }
+}
+
+async function ooEnvCheck() {
+  let virt = 'none';
+  try { virt = (await sh('systemd-detect-virt', ['-c'], { timeout: 5000 })).stdout.trim(); } catch (e) {}
+  let isLxc = false;
+  if (virt === 'lxc' || virt === 'lxd') isLxc = true;
+  else {
+    try { if (/container=(lxc|lxd)/.test(fs.readFileSync('/proc/1/environ', 'utf8'))) { isLxc = true; virt = 'lxc'; } } catch (e) {}
+  }
+  if (!isLxc && fs.existsSync('/dev/lxd/sock')) { isLxc = true; virt = 'lxc'; }
+  let containerName = '';
+  let hostName = '';
+  if (isLxc) {
+    const d = await ooDevLxdInfo();
+    if (d && d.location) hostName = d.location;
+    try { containerName = fs.readFileSync('/etc/hostname', 'utf8').trim(); } catch (e) {}
+  }
+  const attr = ooReadAttrCurrent();
+  const nestingProfile = attr.includes(':lxd-nesting:');
+  const capSysAdmin = ooHasCapSysAdmin();
+  const nestingOk = isLxc ? (nestingProfile || capSysAdmin === true) : true;
+  return { virt, isLxc, containerName, hostName, nestingProfile, capSysAdmin, nestingOk };
+}
+
+/* ── フォント追加（add-fonts.sh 連携） ── */
+function ffDirExists() {
+  try { return fs.statSync(FONT_DIR).isDirectory(); } catch (e) { return false; }
+}
+
+function ffCountFonts() {
+  const re = /\.(ttf|otf|woff2?)$/i;
+  let n = 0;
+  try {
+    for (const e of fs.readdirSync(FONT_DIR, { withFileTypes: true })) {
+      if (e.isFile() && re.test(e.name)) n++;
+      else if (e.isDirectory()) {
+        try {
+          for (const e2 of fs.readdirSync(path.join(FONT_DIR, e.name), { withFileTypes: true })) {
+            if (e2.isFile() && re.test(e2.name)) n++;
+          }
+        } catch (err) {}
+      }
+    }
+  } catch (e) {}
+  return n;
+}
+
+function ffMounted() {
+  try { return fs.readFileSync(OO_COMPOSE_FILE, 'utf8').includes('/usr/share/fonts/custom'); } catch (e) { return false; }
+}
+
+let ffInstalling = false;
+
+/* Nesting の自動変更はホスト側 lxc CLI が利用できる場合のみ試みる */
+async function ooTryEnableNesting(name) {
+  let names = null;
+  try {
+    names = (await sh('lxc', ['list', '--format', 'csv', '-c', 'n'], { timeout: 15000 })).stdout.split('\n').map(s => s.trim()).filter(Boolean);
+  } catch (e) { return { result: 'no-cli' }; }
+  if (!name || !names.includes(name)) return { result: 'not-found' };
+  try {
+    await sh('lxc', ['config', 'set', name, 'security.nesting', 'true'], { timeout: 20000 });
+    return { result: 'set' };
+  } catch (e) { return { result: 'fail', error: e.message || String(e) }; }
+}
+
+const app = express();
+app.use(express.json({ limit: '20mb' }));
+
+function sendErr(res, msg, status) {
+  return res.status(status || 400).json({ success: false, error: msg });
+}
+
+function toRel(abs) {
+  return path.relative(ROOT_DIR, abs).split(path.sep).join('/');
+}
+
+function safeResolve(p) {
+  const abs = path.resolve(ROOT_DIR, String(p || ''));
+  const check = path.relative(ROOT_DIR, abs);
+  if (check === '..' || check.startsWith('..' + path.sep) || path.isAbsolute(check)) {
+    const e = new Error('Invalid path');
+    e.status = 400;
+    throw e;
+  }
+  return abs;
+}
+
+function isDir(p) {
+  return fs.statSync(p).isDirectory();
+}
+
+async function hasChildren(dir) {
+  try {
+    const entries = await fs.promises.readdir(dir);
+    for (const name of entries) {
+      if (fs.statSync(path.join(dir, name)).isDirectory()) return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+function b64url(buf) {
+  return Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function signJwt(payload) {
+  const header = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const body = b64url(JSON.stringify(payload));
+  const sig = crypto.createHmac('sha256', ooActiveSecret()).update(header + '.' + body).digest();
+  return header + '.' + body + '.' + b64url(sig);
+}
+
+function verifyJwt(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) return null;
+  const [h, b, s] = parts;
+  const expected = crypto.createHmac('sha256', ooActiveSecret()).update(h + '.' + b).digest();
+  let sig;
+  try { sig = Buffer.from(s, 'base64url'); } catch (e) { return null; }
+  if (expected.length !== sig.length || !crypto.timingSafeEqual(expected, sig)) return null;
+  try { return JSON.parse(Buffer.from(b, 'base64url').toString('utf8')); } catch (e) { return null; }
+}
+
+function getDocType(ext) {
+  const map = {
+    '.docx': 'word', '.doc': 'word', '.odt': 'word', '.rtf': 'word', '.txt': 'word', '.md': 'word',
+    '.xlsx': 'cell', '.xls': 'cell', '.ods': 'cell', '.csv': 'cell',
+    '.pptx': 'slide', '.ppt': 'slide', '.odp': 'slide'
+  };
+  return map[ext.toLowerCase()] || 'word';
+}
+
+function isLocalHost(host) {
+  return /^(127\.0\.0\.1|localhost)(:|$)/i.test(host);
+}
+
+function publicProto(req) {
+  const p = req.headers['x-forwarded-proto'];
+  if (p) return p.split(',')[0].trim();
+  return isLocalHost(publicHost(req)) ? 'http' : 'https';
+}
+
+function publicHost(req) {
+  const h = req.headers['x-forwarded-host'];
+  if (h) return h.split(',')[0].trim();
+  return req.headers.host || ('127.0.0.1:' + PORT);
+}
+
+function swapPort(host, port) {
+  if (/:\d+$/.test(host)) return host.replace(/:\d+$/, ':' + port);
+  return host + ':' + port;
+}
+
+function docBase(req) {
+  if (PUBLIC_URL) return PUBLIC_URL;
+  const host = publicHost(req);
+  if (isLocalHost(host)) return 'http://host.docker.internal:' + PORT;
+  return publicProto(req) + '://' + host;
+}
+
+function streamFile(file, res) {
+  const st = fs.statSync(file);
+  res.setHeader('Content-Type', mime.lookup(file) || 'application/octet-stream');
+  res.setHeader('Content-Length', st.size);
+  fs.createReadStream(file).on('error', () => res.status(404).end()).pipe(res);
+}
+
+app.use(express.static(path.join(__dirname, '..', 'public')));
+
+app.get('/api/browse', async (req, res) => {
+  try {
+    const dir = safeResolve(req.query.path);
+    if (!isDir(dir)) return sendErr(res, 'フォルダではありません');
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    const items = [];
+    for (const ent of entries) {
+      const full = path.join(dir, ent.name);
+      let st;
+      try { st = await fs.promises.stat(full); } catch (e) { continue; }
+      items.push({
+        name: ent.name,
+        path: toRel(full),
+        isDirectory: ent.isDirectory(),
+        size: ent.isDirectory() ? 0 : st.size,
+        extension: ent.isDirectory() ? '' : path.extname(ent.name).toLowerCase(),
+        modified: st.mtime.toISOString(),
+        hasChildren: ent.isDirectory() ? await hasChildren(full) : false
+      });
+    }
+    res.json({ success: true, items });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.get('/api/tree', async (req, res) => {
+  try {
+    const dir = safeResolve(req.query.path);
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    const items = [];
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const full = path.join(dir, ent.name);
+      items.push({ name: ent.name, path: toRel(full), hasChildren: await hasChildren(full) });
+    }
+    res.json({ success: true, items });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+/* ── ディスク / パーティション（マウント管理） ── */
+app.get('/api/disks', async (req, res) => {
+  try {
+    const result = await sh('lsblk', ['-J', '-o', 'NAME,MODEL,SIZE,TYPE,FSTYPE,MOUNTPOINT,UUID'], { timeout: 10000 });
+    const parsed = JSON.parse(result.stdout);
+    const drives = (parsed.blockdevices || [])
+      .filter(d => d.type === 'disk' && !d.name.startsWith('loop'))
+      .map(d => ({
+        name: d.name,
+        device: '/dev/' + d.name,
+        model: d.model,
+        size: d.size,
+        partitions: (d.children || [])
+          .filter(c => c.type === 'part')
+          .map(c => ({
+            name: c.name,
+            device: '/dev/' + c.name,
+            size: c.size,
+            fstype: c.fstype,
+            mountpoint: c.mountpoint,
+            uuid: c.uuid
+          }))
+      }));
+    res.json({ success: true, drives });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.post('/api/mount', async (req, res) => {
+  try {
+    const device = String(req.body.device || '').trim();
+    const mountpoint = String(req.body.mountpoint || '').trim();
+    if (!device || !mountpoint) return sendErr(res, 'デバイスとマウント先を指定してください');
+    if (!/^\/dev\//.test(device)) return sendErr(res, 'デバイスパスが不正です');
+    if (!mountpoint.startsWith('/')) return sendErr(res, 'マウント先が不正です');
+    await fs.promises.mkdir(mountpoint, { recursive: true });
+    await sh('mount', [device, mountpoint], { timeout: 15000 });
+    res.json({ success: true });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.post('/api/unmount', async (req, res) => {
+  try {
+    const device = String(req.body.device || '').trim();
+    if (!device) return sendErr(res, 'デバイスを指定してください');
+    if (!/^\/dev\//.test(device)) return sendErr(res, 'デバイスパスが不正です');
+    await sh('umount', [device], { timeout: 15000 });
+    res.json({ success: true });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.get('/api/thumbnail', (req, res) => {
+  try {
+    const file = safeResolve(req.query.path);
+    const type = mime.lookup(file) || 'application/octet-stream';
+    if (!type.startsWith('image/')) return sendErr(res, '画像ではありません', 415);
+    res.setHeader('Content-Type', type);
+    fs.createReadStream(file).on('error', () => res.status(404).end()).pipe(res);
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.get('/api/view', (req, res) => {
+  try {
+    const file = safeResolve(req.query.path);
+    if (isDir(file)) return sendErr(res, 'フォルダです');
+    res.setHeader('Content-Disposition', 'inline; filename="' + encodeURIComponent(path.basename(file)) + '"');
+    streamFile(file, res);
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.get('/api/download', (req, res) => {
+  try {
+    const file = safeResolve(req.query.path);
+    if (isDir(file)) {
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="' + encodeURIComponent(path.basename(file)) + '.zip"');
+      const archive = archiver('zip', { zlib: { level: 6 } });
+      archive.on('error', () => res.status(500).end());
+      archive.pipe(res);
+      archive.directory(file, path.basename(file));
+      archive.finalize();
+      return;
+    }
+    res.setHeader('Content-Disposition', 'attachment; filename="' + encodeURIComponent(path.basename(file)) + '"');
+    streamFile(file, res);
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.post('/api/download-batch', (req, res) => {
+  const paths = Array.isArray(req.body.paths) ? req.body.paths : [];
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', 'attachment; filename="download.zip"');
+  const archive = archiver('zip', { zlib: { level: 6 } });
+  archive.on('error', () => res.status(500).end());
+  archive.pipe(res);
+  const seen = new Set();
+  for (const p of paths) {
+    try {
+      const abs = safeResolve(p);
+      const name = p || path.basename(abs);
+      if (seen.has(name)) continue;
+      seen.add(name);
+      if (isDir(abs)) archive.directory(abs, name);
+      else archive.file(abs, { name });
+    } catch (e) {}
+  }
+  archive.finalize();
+});
+
+app.post('/api/move', (req, res) => {
+  try {
+    const src = safeResolve(req.body.sourcePath);
+    const destDir = safeResolve(req.body.destPath);
+    if (!isDir(destDir)) return sendErr(res, '移動先がフォルダではありません');
+    const dest = path.join(destDir, path.basename(src));
+    if (src !== dest) fs.renameSync(src, dest);
+    res.json({ success: true });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.post('/api/move-batch', (req, res) => {
+  const paths = Array.isArray(req.body.paths) ? req.body.paths : [];
+  let destDir;
+  try { destDir = safeResolve(req.body.destPath); } catch (e) { return sendErr(res, e.message); }
+  const errors = [];
+  let moved = 0;
+  for (const p of paths) {
+    try {
+      const src = safeResolve(p);
+      const dest = path.join(destDir, path.basename(src));
+      if (src === dest) continue;
+      fs.renameSync(src, dest);
+      moved++;
+    } catch (e) {
+      errors.push({ path: p, error: e.message });
+    }
+  }
+  res.json({ success: true, moved, errors });
+});
+
+/* ── 一括コピー（2分割表示のペイン間 D&D 用） ── */
+app.post('/api/copy-batch', (req, res) => {
+  const paths = Array.isArray(req.body.paths) ? req.body.paths : [];
+  let destDir;
+  try { destDir = safeResolve(req.body.destPath); } catch (e) { return sendErr(res, e.message); }
+  try {
+    if (!isDir(destDir)) return sendErr(res, 'コピー先がフォルダではありません');
+  } catch (e) {
+    return sendErr(res, 'コピー先がフォルダではありません');
+  }
+  const errors = [];
+  let copied = 0;
+  for (const p of paths) {
+    try {
+      const src = safeResolve(p);
+      const dest = path.join(destDir, path.basename(src));
+      if (src === dest) continue;
+      if (fs.existsSync(dest)) throw new Error('同じ名前のファイルが既に存在します: ' + path.basename(src));
+      fs.cpSync(src, dest, { recursive: true, errorOnExist: true });
+      copied++;
+    } catch (e) {
+      errors.push({ path: p, error: e.message });
+    }
+  }
+  res.json({ success: true, copied, errors });
+});
+
+/* ── 進捗付きコピー（ステータスバー進捗バー表示用） ──
+   大容量ファイル（数GB級のISO等）に対応するため:
+   - ジョブ保持は2時間＋status参照毎に延長（5分では巨大ファイルのコピー中に失効する）
+   - 読み書きエラー時は双方向にストリームを破棄し、部分ファイルを削除
+     （残骸が残ると次回リトライが「同名ファイル存在」で即失敗するため）
+   - バッファを1MBに拡大してUSB/HDD等の低速メディアでも効率化 */
+const copyJobs = new Map();
+const COPY_JOB_TTL_MS = 2 * 60 * 60 * 1000;
+function copyJobTouch(job) {
+  try { if (job.timer) clearTimeout(job.timer); } catch (e) {}
+  job.timer = setTimeout(() => { copyJobs.delete(job.id); }, COPY_JOB_TTL_MS);
+  try { if (job.timer.unref) job.timer.unref(); } catch (e) {}
+}
+function copyJobRemovePartial(dest) {
+  try { fs.rmSync(dest, { recursive: true, force: true }); } catch (e) {}
+}
+function copyJobTotalSize(abs) {
+  let total = 0;
+  try {
+    const st = fs.statSync(abs);
+    if (!st.isDirectory()) return st.size;
+    const entries = fs.readdirSync(abs);
+    for (const e of entries) total += copyJobTotalSize(path.join(abs, e));
+  } catch (e) {}
+  return total;
+}
+function copyFileWithProgress(src, dest, job) {
+  return new Promise((resolve, reject) => {
+    let mode = 0;
+    try { mode = fs.statSync(src).mode; } catch (e) {}
+    let settled = false;
+    const fail = (e) => {
+      if (settled) return;
+      settled = true;
+      try { rs.destroy(); } catch (_) {}
+      try { ws.destroy(); } catch (_) {}
+      copyJobRemovePartial(dest);
+      reject(e);
+    };
+    const rs = fs.createReadStream(src, { highWaterMark: 1024 * 1024 });
+    const ws = fs.createWriteStream(dest, { highWaterMark: 1024 * 1024 });
+    rs.on('data', (chunk) => { job.copiedBytes += chunk.length; });
+    rs.on('error', fail);
+    ws.on('error', fail);
+    ws.on('finish', () => {
+      if (settled) return;
+      settled = true;
+      if (mode) { try { fs.chmodSync(dest, mode); } catch (e) {} }
+      resolve();
+    });
+    rs.pipe(ws);
+  });
+}
+async function copyRecursiveWithProgress(src, dest, job) {
+  const st = fs.statSync(src);
+  if (st.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true });
+    const entries = fs.readdirSync(src);
+    for (const e of entries) {
+      await copyRecursiveWithProgress(path.join(src, e), path.join(dest, e), job);
+    }
+  } else {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    await copyFileWithProgress(src, dest, job);
+  }
+}
+async function runCopyJob(job, pairs) {
+  for (const item of pairs) {
+    job.currentName = path.basename(item.src);
+    try {
+      await copyRecursiveWithProgress(item.src, item.dest, job);
+      job.copied++;
+    } catch (e) {
+      copyJobRemovePartial(item.dest);
+      job.errors.push({ path: item.rel, error: e.message });
+    }
+    job.doneFiles++;
+  }
+  job.running = false;
+  job.done = true;
+  job.finishedAt = Date.now();
+}
+app.post('/api/copy-batch/start', (req, res) => {
+  const paths = Array.isArray(req.body.paths) ? req.body.paths : [];
+  let destDir;
+  try { destDir = safeResolve(req.body.destPath); } catch (e) { return sendErr(res, e.message); }
+  try {
+    if (!isDir(destDir)) return sendErr(res, 'コピー先がフォルダではありません');
+  } catch (e) {
+    return sendErr(res, 'コピー先がフォルダではありません');
+  }
+  const errors = [];
+  const pairs = [];
+  for (const p of paths) {
+    try {
+      const src = safeResolve(p);
+      const dest = path.join(destDir, path.basename(src));
+      if (src === dest) continue;
+      if (fs.existsSync(dest)) throw new Error('同じ名前のファイルが既に存在します: ' + path.basename(src));
+      pairs.push({ src, dest, rel: p });
+    } catch (e) {
+      errors.push({ path: p, error: e.message });
+    }
+  }
+  let totalBytes = 0;
+  for (const item of pairs) totalBytes += copyJobTotalSize(item.src);
+  const jobId = crypto.randomBytes(8).toString('hex');
+  const job = {
+    id: jobId, running: true, done: false,
+    totalFiles: pairs.length, doneFiles: 0,
+    totalBytes, copiedBytes: 0,
+    currentName: pairs.length ? path.basename(pairs[0].src) : '',
+    copied: 0, errors, startedAt: Date.now(), finishedAt: 0
+  };
+  copyJobs.set(jobId, job);
+  copyJobTouch(job);
+  if (!pairs.length) {
+    job.running = false;
+    job.done = true;
+    job.finishedAt = Date.now();
+  } else {
+    runCopyJob(job, pairs).catch(() => {
+      job.running = false;
+      job.done = true;
+      job.finishedAt = Date.now();
+    });
+  }
+  res.json({ success: true, jobId, totalFiles: job.totalFiles, totalBytes: job.totalBytes });
+});
+app.get('/api/copy-batch/status', (req, res) => {
+  const job = copyJobs.get(String(req.query.jobId || ''));
+  if (!job) return sendErr(res, 'コピージョブが見つかりません', 404);
+  copyJobTouch(job);
+  let percent = 0;
+  if (job.totalBytes > 0) {
+    percent = Math.min(100, (job.copiedBytes / job.totalBytes) * 100);
+  } else if (job.totalFiles > 0) {
+    percent = Math.min(100, (job.doneFiles / job.totalFiles) * 100);
+  } else {
+    percent = 100;
+  }
+  if (!job.running) percent = 100;
+  res.json({
+    success: true, running: job.running, done: job.done,
+    totalFiles: job.totalFiles, doneFiles: job.doneFiles,
+    totalBytes: job.totalBytes, copiedBytes: job.copiedBytes,
+    percent: Math.round(percent * 10) / 10,
+    currentName: job.currentName, copied: job.copied, errors: job.errors
+  });
+});
+
+app.post('/api/delete', (req, res) => {
+  try {
+    const abs = safeResolve(req.body.path);
+    fs.rmSync(abs, { recursive: true, force: true });
+    res.json({ success: true });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.post('/api/delete-batch', (req, res) => {
+  const paths = Array.isArray(req.body.paths) ? req.body.paths : [];
+  for (const p of paths) {
+    try { fs.rmSync(safeResolve(p), { recursive: true, force: true }); } catch (e) {}
+  }
+  res.json({ success: true });
+});
+
+app.post('/api/rename', (req, res) => {
+  try {
+    const oldAbs = safeResolve(req.body.oldPath);
+    const newName = String(req.body.newName || '').trim();
+    if (!newName || newName.includes('/') || newName.includes('\\')) return sendErr(res, '名前が不正です');
+    const newAbs = path.join(path.dirname(oldAbs), newName);
+    if (fs.existsSync(newAbs)) return sendErr(res, '同じ名前のファイルが存在します');
+    fs.renameSync(oldAbs, newAbs);
+    res.json({ success: true });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.post('/api/mkdir', (req, res) => {
+  try {
+    const dir = safeResolve(req.body.path);
+    const name = String(req.body.name || '').trim();
+    if (!name || name.includes('/') || name.includes('\\')) return sendErr(res, '名前が不正です');
+    const target = path.join(dir, name);
+    if (fs.existsSync(target)) return sendErr(res, '同じ名前のフォルダが存在します');
+    fs.mkdirSync(target);
+    res.json({ success: true });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.post('/api/createfile', (req, res) => {
+  try {
+    const dir = safeResolve(req.body.path);
+    const name = String(req.body.name || '').trim();
+    const type = String(req.body.type || '.txt');
+    if (!name || name.includes('/') || name.includes('\\')) return sendErr(res, '名前が不正です');
+    const ext = type.startsWith('.') ? type : '.' + type;
+    const target = path.join(dir, name + ext);
+    if (fs.existsSync(target)) return sendErr(res, '同じ名前のファイルが存在します');
+    fs.writeFileSync(target, '');
+    res.json({ success: true });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+/* multer/busboy は multipart のファイル名を latin1 としてデコードするため、
+   日本語等のマルチバイト文字が文字化けする。UTF-8 に戻して復元する。
+   ただし既に正しい UTF-8 文字列の場合はそのまま返す（往復チェックで判定）。 */
+function decodeUploadName(name) {
+  const s = String(name || '');
+  try {
+    const d = Buffer.from(s, 'latin1').toString('utf8');
+    if (Buffer.from(d, 'utf8').toString('latin1') === s) return d;
+  } catch (e) {}
+  return s;
+}
+
+function sanitizeUploadSegment(s) {
+  const n = String(s || '').replace(/[\\:*?"<>|]/g, '_').trim();
+  if (!n || n === '.' || n === '..') return '';
+  return n;
+}
+
+/* multipart のファイル名に含まれる相対パス（フォルダアップロード時）を
+   取り出し、サニタイズした [dirSegments, baseName] を返す。
+   通常ファイルの場合は dirSegments が空になる。 */
+function parseUploadRel(originalname) {
+  const decoded = decodeUploadName(originalname);
+  const parts = String(decoded || '').split('/').map(p => p.trim()).filter(p => p !== '');
+  const segs = [];
+  for (const p of parts) {
+    if (p === '.' || p === '..') continue;
+    const s = sanitizeUploadSegment(p);
+    if (s) segs.push(s);
+  }
+  if (!segs.length) return { dirs: [], base: 'upload' };
+  return { dirs: segs.slice(0, -1), base: segs[segs.length - 1] };
+}
+
+function resolveUploadDir(base, dirs) {
+  let target = base;
+  for (const d of dirs) {
+    target = path.join(target, d);
+  }
+  const check = path.relative(base, target);
+  if (check === '..' || check.startsWith('..' + path.sep) || path.isAbsolute(check)) {
+    throw new Error('Invalid path');
+  }
+  fs.mkdirSync(target, { recursive: true });
+  return target;
+}
+
+/* フォルダアップロード用: クライアントは各ファイルの相対パスを
+   テキストフィールド paths（JSON 配列または複数フィールド）で送る。
+   busboy/multer が originalname のディレクトリ部分を落とすため。 */
+function uploadPathsOf(req) {
+  try {
+    const raw = req.body && req.body.paths;
+    if (Array.isArray(raw)) return raw.map(String);
+    if (typeof raw === 'string' && raw !== '') {
+      try {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) return arr.map(String);
+      } catch (e) { return [raw]; }
+    }
+  } catch (e) {}
+  return [];
+}
+
+const uploader = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      try {
+        const base = safeResolve(req.query.path);
+        if (!isDir(base)) return cb(new Error('アップロード先がフォルダではありません'));
+        /* ファイルと paths は送信順に対応する。destination→filename の順に
+           呼ばれるためキューで受け渡す。paths が無ければ originalname を使用。 */
+        const paths = uploadPathsOf(req);
+        const idx = req._uploadIdx || 0;
+        req._uploadIdx = idx + 1;
+        const src = idx < paths.length ? paths[idx] : file.originalname;
+        const rel = parseUploadRel(src);
+        req._uploadRels = req._uploadRels || [];
+        req._uploadRels.push(rel);
+        cb(null, resolveUploadDir(base, rel.dirs));
+      } catch (e) { cb(e); }
+    },
+    filename: (req, file, cb) => {
+      const rel = (req._uploadRels && req._uploadRels.shift()) || parseUploadRel(file.originalname);
+      cb(null, rel.base);
+    }
+  }),
+  limits: { fileSize: 2 * 1024 * 1024 * 1024 }
+});
+
+app.post('/api/upload', (req, res) => {
+  uploader.array('files')(req, res, (err) => {
+    if (err) return sendErr(res, err.message);
+    res.json({ success: true });
+  });
+});
+
+/* 空フォルダ等を再帰的に作成（フォルダアップロード時の D&D 走査用） */
+app.post('/api/mkdirp', (req, res) => {
+  try {
+    const base = safeResolve(req.body.path);
+    if (!isDir(base)) return sendErr(res, 'フォルダではありません');
+    const dirs = Array.isArray(req.body.dirs) ? req.body.dirs : [];
+    let created = 0;
+    for (const d of dirs) {
+      const raw = String(d || '').split('/');
+      if (raw.some(p => p.trim() === '..')) continue;
+      const parts = raw.map(p => p.trim())
+        .filter(p => p !== '' && p !== '.')
+        .map(sanitizeUploadSegment).filter(Boolean);
+      if (!parts.length) continue;
+      resolveUploadDir(base, parts);
+      created++;
+    }
+    res.json({ success: true, created });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+/* ── Webからダウンロード（VM Managerの「WebからISOダウンロード」と同方式。全形式対応） ──
+   現在のフォルダ（上パネル）に、URL直リンクのファイルを保存する。進捗はファイルサイズの
+   ポーリングで取得する。 */
+let fetchDlProc = null;
+const fetchDlState = { running: false, success: null, filename: '', path: '', total: -1, cancelled: false, log: '' };
+
+function fetchDlFilenameFromUrl(url) {
+  try {
+    const u = new URL(url);
+    const base = path.basename(u.pathname || '');
+    let name = '';
+    try { name = decodeURIComponent(base); } catch (e) { name = base; }
+    name = String(name || '').trim();
+    if (!name || name === '.' || name === '..') return '';
+    name = name.replace(/[\\:*?"<>|]/g, '_').trim();
+    if (!name || name === '.' || name === '..') return '';
+    return name;
+  } catch (e) { return ''; }
+}
+
+app.post('/api/fetch-download', async (req, res) => {
+  try {
+    const url = String((req.body && req.body.url) || '').trim();
+    if (!url) return sendErr(res, 'URLを入力してください');
+    if (!(url.startsWith('http://') || url.startsWith('https://'))) {
+      return sendErr(res, 'http:// または https:// で始まるURLを指定してください');
+    }
+    let destDir;
+    try {
+      destDir = safeResolve((req.body && req.body.path) || '');
+    } catch (e) { return sendErr(res, '保存先が不正です'); }
+    try {
+      if (!isDir(destDir)) return sendErr(res, '保存先がフォルダではありません');
+    } catch (e) { return sendErr(res, '保存先フォルダが見つかりません'); }
+    const filename = fetchDlFilenameFromUrl(url);
+    if (!filename) return sendErr(res, 'URLからファイル名を取得できませんでした');
+    const dest = path.join(destDir, filename);
+    const check = path.relative(destDir, dest);
+    if (check === '..' || check.startsWith('..' + path.sep) || path.isAbsolute(check)) {
+      return sendErr(res, 'ファイル名が不正です');
+    }
+    if (fs.existsSync(dest)) return sendErr(res, '同名のファイルが既に存在します: ' + filename);
+    if (fetchDlState.running) return sendErr(res, 'ダウンロードが既に実行中です', 409);
+    let total = -1;
+    try {
+      const headResp = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'selfEx' } });
+      const length = headResp.headers.get('content-length');
+      if (length && /^\d+$/.test(length)) total = parseInt(length, 10);
+    } catch (e) { total = -1; }
+    const proc = spawn('wget', ['-O', dest, url]);
+    fetchDlProc = proc;
+    Object.assign(fetchDlState, { running: true, success: null, filename, path: dest, total, cancelled: false, log: '' });
+    let errTail = '';
+    try { proc.stderr.on('data', d => { errTail += d.toString(); if (errTail.length > 5000) errTail = errTail.slice(-5000); }); } catch (e) {}
+    proc.on('error', (e) => {
+      Object.assign(fetchDlState, { running: false, success: false, log: String((e && e.message) || e).slice(0, 2000) });
+      fetchDlProc = null;
+      try { fs.rmSync(dest, { force: true }); } catch (err) {}
+    });
+    proc.on('close', (code) => {
+      const cancelled = fetchDlState.cancelled;
+      Object.assign(fetchDlState, {
+        running: false,
+        success: code === 0 && !cancelled,
+        log: (errTail || '').trim().slice(-5000)
+      });
+      fetchDlProc = null;
+      if (code !== 0 || cancelled) {
+        try { fs.rmSync(dest, { force: true }); } catch (err) {}
+      }
+    });
+    res.json({ success: true, filename });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.post('/api/fetch-download/cancel', (req, res) => {
+  try {
+    if (!fetchDlState.running || !fetchDlProc) return sendErr(res, 'ダウンロードは実行中ではありません');
+    fetchDlState.cancelled = true;
+    try {
+      fetchDlProc.kill('SIGTERM');
+      setTimeout(() => { try { if (fetchDlProc) fetchDlProc.kill('SIGKILL'); } catch (e) {} }, 5000);
+    } catch (e) { return sendErr(res, 'キャンセルに失敗しました: ' + e.message, 500); }
+    res.json({ success: true });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.get('/api/fetch-download/status', (req, res) => {
+  try {
+    const st = Object.assign({}, fetchDlState);
+    let received = 0;
+    try { received = fs.statSync(st.path).isFile() ? fs.statSync(st.path).size : 0; } catch (e) { received = 0; }
+    if (!st.running && !st.filename) received = 0;
+    st.received = received;
+    st.size_bytes = received;
+    st.size_mb = Math.floor(received / (1024 * 1024));
+    if (typeof st.total !== 'number') st.total = -1;
+    res.json(st);
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.get('/api/info', async (req, res) => {
+  try {
+    const abs = safeResolve(req.query.path);
+    const st = fs.statSync(abs);
+    let owner = 'unknown', group = 'unknown';
+    try {
+      const result = await sh('stat', ['-c', '%U:%G', abs], { timeout: 5000 });
+      const parts = result.stdout.trim().split(':');
+      owner = parts[0] || 'unknown';
+      group = parts[1] || 'unknown';
+    } catch (e) {}
+    res.json({ success: true, info: {
+      name: path.basename(abs),
+      path: toRel(abs),
+      isDirectory: st.isDirectory(),
+      size: st.size,
+      modified: st.mtime.toISOString(),
+      created: st.birthtime.toISOString(),
+      permissions: (st.mode & 0o777).toString(8),
+      owner,
+      group
+    }});
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+/* ── 権限変更（所有者・グループ・パーミッション） ── */
+app.post('/api/chmod', async (req, res) => {
+  try {
+    const abs = safeResolve(req.body.path);
+    const perms = String(req.body.permissions || '').trim();
+    if (!/^[0-7]{3,4}$/.test(perms)) return sendErr(res, '権限の形式が不正です');
+    await sh('chmod', [perms, abs], { timeout: 10000 });
+    res.json({ success: true });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.post('/api/chown', async (req, res) => {
+  try {
+    const abs = safeResolve(req.body.path);
+    const owner = String(req.body.owner || '').trim();
+    const group = String(req.body.group || '').trim();
+    if (!owner && !group) return sendErr(res, '所有者またはグループを指定してください');
+    const args = [];
+    if (owner && group) args.push(`${owner}:${group}`);
+    else if (owner) args.push(owner);
+    else args.push(`:${group}`);
+    args.push(abs);
+    await sh('chown', args, { timeout: 10000 });
+    res.json({ success: true });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.get('/api/users', async (req, res) => {
+  try {
+    const result = await sh('getent', ['passwd'], { timeout: 5000 });
+    const users = result.stdout.split('\n').filter(Boolean).map(line => {
+      const parts = line.split(':');
+      return { name: parts[0], uid: parseInt(parts[2]), gid: parseInt(parts[3]) };
+    }).filter(u => u.uid >= 0 && u.uid < 65534);
+    res.json({ success: true, users });
+  } catch (e) {
+    res.json({ success: true, users: [] });
+  }
+});
+
+app.get('/api/groups', async (req, res) => {
+  try {
+    const result = await sh('getent', ['group'], { timeout: 5000 });
+    const groups = result.stdout.split('\n').filter(Boolean).map(line => {
+      const parts = line.split(':');
+      return { name: parts[0], gid: parseInt(parts[2]) };
+    }).filter(g => g.gid >= 0 && g.gid < 65534);
+    res.json({ success: true, groups });
+  } catch (e) {
+    res.json({ success: true, groups: [] });
+  }
+});
+
+/* ── OnlyOffice コンテナ → selfEx の到達性 ──
+   DocumentServer（コンテナ）は document.url / callbackUrl をサーバー側で取得する。
+   selfEx は 127.0.0.1 のみで待受するため、そのままではコンテナから届かない。
+   また Tailnet の公開 URL は、コンテナ内では名前解決・tailscale のパケットフィルタ・
+   ホストのファイアウォールにより到達できず、ETIMEDOUT で開いたままになる。
+   そのため DocumentServer 用の URL には、コンテナと同居する Docker ネットワークの
+   ゲートウェイ IP（ホストのブリッジ側アドレス）を使い、selfEx 側も同アドレスで
+   追加待受＋ファイアウォール許可を行う。ブラウザが使う editorUrl は従来通り。 */
+const OO_NET_NAME = 'onlyoffice_default';
+const ooBridgeServers = {};
+
+async function ooBridgeInfo() {
+  /* { gateway, subnet } を返す。取得できなければ null */
+  try {
+    const r = await sh('docker', ['network', 'inspect', OO_NET_NAME], { timeout: 15000 });
+    const arr = JSON.parse(r.stdout);
+    const cfg = arr && arr[0] && arr[0].IPAM && arr[0].IPAM.Config && arr[0].IPAM.Config[0];
+    if (cfg && cfg.Gateway && cfg.Subnet) return { gateway: cfg.Gateway, subnet: cfg.Subnet };
+  } catch (e) {}
+  return null;
+}
+
+function ooEnsureBridgeListen(ip) {
+  if (!ip || ooBridgeServers[ip]) return;
+  try {
+    const srv = http.createServer(app);
+    srv.on('error', () => {});
+    srv.listen(PORT, ip, () => console.log('selfEx additionally listening on http://' + ip + ':' + PORT + ' (docker bridge)'));
+    ooBridgeServers[ip] = srv;
+  } catch (e) {}
+}
+
+async function ooEnsureContainerFw(log) {
+  /* Docker ブリッジ上のコンテナから selfEx (PORT) への到達を許可する。
+     ufw が有効な環境では既定 deny によりコンテナ→ホストが遮断される。 */
+  const info = await ooBridgeInfo();
+  if (!info) {
+    if (log) log('警告: Docker ネットワーク情報を取得できませんでした');
+    return false;
+  }
+  let ufwActive = false;
+  try { ufwActive = (await sh('ufw', ['status'], { timeout: 10000 })).stdout.includes('Status: active'); } catch (e) {}
+  if (ufwActive) {
+    try {
+      const st = (await sh('ufw', ['status'], { timeout: 10000 })).stdout;
+      if (st.includes(info.subnet) && new RegExp(String(PORT) + '/tcp').test(st)) {
+        if (log) log('ファイアウォール (ufw) のコンテナ用許可は設定済みです');
+      } else {
+        if (log) log('ファイアウォール (ufw) にコンテナ用アクセス許可を追加します: ' + info.subnet + ' → port ' + PORT);
+        await sh('ufw', ['allow', 'from', info.subnet, 'to', 'any', 'port', String(PORT), 'proto', 'tcp'], { timeout: 30000 });
+      }
+    } catch (e) { if (log) log('警告: ufw 設定に失敗しました: ' + (e.message || String(e))); }
+  } else {
+    try {
+      await sh('iptables', ['-C', 'INPUT', '-s', info.subnet, '-p', 'tcp', '--dport', String(PORT), '-j', 'ACCEPT'], { timeout: 10000 });
+    } catch (e) {
+      try {
+        if (log) log('ファイアウォール (iptables) にコンテナ用アクセス許可を追加します: ' + info.subnet + ' → port ' + PORT);
+        await sh('iptables', ['-I', 'INPUT', '-s', info.subnet, '-p', 'tcp', '--dport', String(PORT), '-j', 'ACCEPT'], { timeout: 30000 });
+      } catch (e2) { if (log) log('警告: iptables 設定に失敗しました: ' + (e2.message || String(e2))); }
+    }
+  }
+  return true;
+}
+
+app.get('/api/onlyoffice/config', async (req, res) => {
+  try {
+    const filePath = String(req.query.path || '');
+    const abs = safeResolve(filePath);
+    if (!fs.existsSync(abs) || isDir(abs)) return sendErr(res, '編集できないファイルです');
+    const ext = path.extname(abs).toLowerCase();
+    const name = path.basename(abs);
+    const key = crypto.createHash('md5').update(filePath + ':' + fs.statSync(abs).mtimeMs).digest('hex');
+    const proto = publicProto(req);
+    const host = publicHost(req);
+    const editorUrl = ONLYOFFICE_URL || (proto + '://' + swapPort(host, OO_PORT));
+    /* document.url / callbackUrl は DocumentServer コンテナが取得するため、
+       コンテナ到達可能なブリッジ経由 URL を使う（Tailnet 公開 URL はコンテナから届かない）。 */
+    let base = '';
+    try {
+      const binfo = await ooBridgeInfo();
+      if (binfo) { ooEnsureBridgeListen(binfo.gateway); base = 'http://' + binfo.gateway + ':' + PORT; }
+    } catch (e) {}
+    if (!base) base = docBase(req);
+    const config = {
+      document: {
+        fileType: ext.replace('.', ''),
+        key,
+        title: name,
+        url: base + '/api/view?path=' + encodeURIComponent(filePath),
+        permissions: { edit: true, download: true, print: true }
+      },
+      editorConfig: {
+        mode: 'edit',
+        lang: 'ja-JP',
+        callbackUrl: base + '/api/onlyoffice/callback?path=' + encodeURIComponent(filePath)
+      },
+      documentType: getDocType(ext)
+    };
+    if (ooActiveSecret()) config.token = signJwt(config);
+    res.json({ success: true, editorUrl, config });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 400);
+  }
+});
+
+app.post('/api/onlyoffice/callback', async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (ooActiveSecret() && !verifyJwt(body.token)) {
+      return res.json({ error: 1 });
+    }
+    if (body.status === 2 && body.url) {
+      const abs = safeResolve(req.query.path);
+      const resp = await fetch(body.url);
+      if (!resp.ok) return res.json({ error: 1 });
+      const data = Buffer.from(await resp.arrayBuffer());
+      await fs.promises.writeFile(abs, data);
+    }
+    res.json({ error: 0 });
+  } catch (e) {
+    res.json({ error: 1 });
+  }
+});
+
+let ooInstalling = false;
+
+app.get('/api/onlyoffice/status', async (req, res) => {
+  try {
+    const installed = fs.existsSync(OO_COMPOSE_FILE);
+    const running = installed ? await ooContainerRunning() : false;
+    const healthy = running ? await ooHealthy() : false;
+    let docker = false;
+    try { await sh('docker', ['version', '--format', 'ok'], { timeout: 10000 }); docker = true; } catch (e) {}
+    const env = await ooEnvCheck();
+    res.json({ success: true, installed, running, healthy, docker, port: OO_PORT, editorUrl: ooEditorUrl(req), installing: ooInstalling, env });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.get('/api/onlyoffice/install', (req, res) => {
+  if (ooInstalling) return sendErr(res, 'セットアップがすでに進行中です', 409);
+  ooInstalling = true;
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  const send = (event, data) => res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+  const log = m => send('log', { message: m });
+
+  (async () => {
+    let needRestart = false;
+    let reused = false;
+    try {
+      log('OnlyOffice Document Server のセットアップを開始します');
+
+      // ── 実行環境チェック（LXD コンテナ / Nesting） ──
+      log('実行環境を確認中...');
+      const envCheck = await ooEnvCheck();
+      if (envCheck.isLxc && !envCheck.nestingOk) {
+        const cname = envCheck.containerName || '<コンテナ名>';
+        log('LXD コンテナ「' + cname + '」内で Nesting が無効のため、このままでは Docker を起動できません');
+        const fix = await ooTryEnableNesting(envCheck.containerName);
+        if (fix.result === 'set') {
+          log('security.nesting=true を設定しました。反映にはコンテナ再起動が必要です');
+          send('warning', {
+            title: 'security.nesting を有効にしました',
+            lines: ['設定の反映にはコンテナの再起動が必要です。ホスト側で次のコマンドを実行してください:'],
+            command: 'lxc restart ' + cname,
+            after: '再起動後、ページを再読み込みしてもう一度インストールを実行してください'
+          });
+        } else {
+          send('warning', {
+            title: 'LXD コンテナの Nesting を有効にしてください',
+            lines: [
+              'この環境は LXD コンテナ内で、Nesting が無効のため Docker を起動できません。',
+              'ホスト' + (envCheck.hostName ? '（' + envCheck.hostName + '）' : '') + '側で次のコマンドを実行してください:'
+            ],
+            command: 'lxc config set ' + cname + ' security.nesting true\nlxc restart ' + cname,
+            after: '再起動後、ページを再読み込みしてもう一度インストールを実行してください'
+          });
+        }
+        send('done', { ok: false, error: fix.result === 'set' ? 'コンテナ再起動後に再度実行してください' : 'Nesting を有効にしてから再度実行してください', blocked: 'nesting' });
+        return;
+      }
+      log(envCheck.isLxc
+        ? 'LXD コンテナ内を検出 (' + (envCheck.containerName || '名称不明') + ') - Docker の動作に問題なし。続行します'
+        : '実行環境: ' + (envCheck.virt === 'none' ? 'ネイティブ (VM/物理)' : envCheck.virt));
+
+      // ── Docker の確認・インストール ──
+      let dockerOk = false;
+      try { await sh('docker', ['version', '--format', 'ok'], { timeout: 10000 }); dockerOk = true; } catch (e) {}
+      if (!dockerOk) {
+        log('Docker が見つかりません。インストール中...（数分かかります）');
+        if (osInfo().isArch) {
+          await pkgInstall(['docker', 'docker-compose']);
+        } else {
+          await sh('bash', ['-c', 'curl -fsSL https://get.docker.com | sh'], { timeout: 900000 });
+        }
+        /* Arch 系の docker.service は containerd への依存が Wants のため、
+           containerd が未有効化だと起動・再起動後に docker が失敗する。
+           明示的に有効化・起動してから docker を起動する（Debian 系でも無害）。 */
+        log('containerd を有効化・起動中...');
+        try {
+          await sh('systemctl', ['enable', '--now', 'containerd'], { timeout: 60000 });
+        } catch (e) { log('警告: containerd の起動に失敗しました: ' + (e.message || String(e))); }
+        log('Docker デーモンを有効化・起動中...');
+        try {
+          await sh('systemctl', ['enable', '--now', 'docker'], { timeout: 60000 });
+        } catch (e) { log('警告: docker の起動要求に失敗しました: ' + (e.message || String(e))); }
+        if (!(await ooDockerDaemonReady(60000))) {
+          /* 一時的な失敗の救済として 1 回だけ再起動して再試行する */
+          log('Docker デーモンの起動を確認できません。再起動して再試行します...');
+          try { await sh('systemctl', ['restart', 'docker'], { timeout: 60000 }); } catch (e) {}
+          if (!(await ooDockerDaemonReady(60000))) {
+            const diag = await ooDockerDiag();
+            log('Docker デーモンの起動に失敗しました:\n' + diag);
+            throw new Error('Docker デーモンの起動に失敗しました\n' + diag);
+          }
+        }
+        log('Docker のインストールが完了しました');
+      }
+
+      // ── シークレットの決定（既存環境は再利用） ──
+      let secret = '';
+      if (fs.existsSync(OO_COMPOSE_FILE)) {
+        reused = true;
+        log('既存の OnlyOffice 環境 (/opt/onlyoffice) を検出しました。再利用します');
+        secret = ooReadComposeSecret();
+        if (!secret) {
+          log('既存のシークレットキーを取得できなかったため、新規に生成します');
+          secret = crypto.randomBytes(32).toString('hex');
+          reused = false;
+        }
+      } else {
+        secret = crypto.randomBytes(32).toString('hex');
+      }
+
+      // ── docker-compose.yml の生成 ──
+      if (!reused) {
+        log('OnlyOffice のディレクトリを作成...');
+        fs.mkdirSync(path.join(OO_DIR, 'logs'), { recursive: true });
+        fs.mkdirSync(path.join(OO_DIR, 'data'), { recursive: true });
+        fs.mkdirSync(path.join(OO_DIR, 'lib'), { recursive: true });
+        const composeYml = [
+          '# OnlyOffice Document Server for selfEx',
+          '# Generated: ' + new Date().toISOString(),
+          '',
+          'services:',
+          '  onlyoffice:',
+          '    image: onlyoffice/documentserver:latest',
+          '    container_name: onlyoffice',
+          '    restart: unless-stopped',
+          '    ports:',
+          '      - "127.0.0.1:' + OO_PORT + ':80"',
+          '    environment:',
+          '      JWT_ENABLED: "true"',
+          '      JWT_SECRET: "' + secret + '"',
+          '    extra_hosts:',
+          '      - "host.docker.internal:host-gateway"',
+          '    volumes:',
+          '      - /opt/onlyoffice/logs:/var/log/onlyoffice',
+          '      - /opt/onlyoffice/data:/var/www/onlyoffice/Data',
+          '      - /opt/onlyoffice/lib:/var/lib/onlyoffice',
+          ''
+        ].join('\n');
+        fs.writeFileSync(OO_COMPOSE_FILE, composeYml);
+        log('docker-compose.yml を生成しました');
+      }
+
+      // ── server.js のシークレットを同期 ──
+      if (ooCurrentServerSecret() !== secret) {
+        log('selfEx 側のシークレットキーを更新します');
+        ooSetServerSecret(secret);
+        needRestart = true;
+      }
+
+      // ── コンテナ起動 ──
+      const compose = await ooComposeCommand();
+      if (!reused) {
+        log('OnlyOffice イメージをダウンロード中...（初回は数分かかります）');
+        await sh(compose.cmd, compose.baseArgs.concat(['pull']), { timeout: 1800000, cwd: OO_DIR });
+      } else {
+        await sh(compose.cmd, compose.baseArgs.concat(['pull']), { timeout: 1800000, cwd: OO_DIR }).catch(() => {});
+      }
+      log('OnlyOffice コンテナを起動中...');
+      await sh(compose.cmd, compose.baseArgs.concat(['up', '-d']), { timeout: 600000, cwd: OO_DIR });
+      send('progress', { message: 'コンテナを起動しました' });
+
+      /* コンテナから selfEx に到達できるよう設定（ブリッジ待受＋ファイアウォール）。
+         Docker ネットワークは up 後に確定するため、ここで行う。 */
+      log('コンテナから selfEx に到達できるよう設定中...');
+      try {
+        const binfo = await ooBridgeInfo();
+        if (binfo) {
+          ooEnsureBridgeListen(binfo.gateway);
+          log('Docker ブリッジ (' + binfo.gateway + ') での待受を開始しました');
+        }
+      } catch (e) {}
+      await ooEnsureContainerFw(log);
+
+      // ── Tailscale Serve 設定 ──
+      try {
+        await sh('tailscale', ['version'], { timeout: 10000 });
+        const serveStatus = (await sh('tailscale', ['serve', 'status'], { timeout: 15000 })).stdout;
+        if (new RegExp(':' + OO_PORT + '(\\b|$)').test(serveStatus)) {
+          log('ポート ' + OO_PORT + ' はすでに Tailscale Serve に登録されています');
+        } else {
+          log('Tailscale Serve にポート ' + OO_PORT + ' を追加...');
+          await sh('tailscale', ['serve', '--bg', '--https=' + OO_PORT, 'http://127.0.0.1:' + OO_PORT], { timeout: 30000 });
+          log('Tailscale Serve の設定を追加しました');
+        }
+      } catch (e) {}
+
+      // ── 起動待ち（healthcheck） ──
+      log('Document Server の起動を待機中...（初回は2〜3分かかります）');
+      const deadline = Date.now() + 420000;
+      let waited = 0;
+      while (Date.now() < deadline) {
+        if (await ooHealthy()) break;
+        await new Promise(r => setTimeout(r, 5000));
+        waited += 5;
+        if (waited % 20 === 0) send('progress', { message: '起動を待機中... (' + waited + '秒経過)' });
+      }
+
+      const healthy = await ooHealthy();
+      if (healthy) log('OnlyOffice Document Server が起動しました！');
+      else log('警告: タイムアウトまでに起動が確認できませんでした。後ほど「再チェック」をお試しください');
+
+      send('done', { ok: true, healthy, reused, needRestart, editorUrl: ooEditorUrl(req) });
+      if (needRestart) {
+        setTimeout(() => { sh('systemctl', ['restart', OO_SERVICE_NAME]).catch(() => {}); }, 1500);
+      }
+    } catch (e) {
+      send('done', { ok: false, error: e.message || String(e) });
+    } finally {
+      ooInstalling = false;
+    }
+  })();
+});
+
+app.get('/api/fonts/status', async (req, res) => {
+  try {
+    const dirExists = ffDirExists();
+    const fontCount = dirExists ? ffCountFonts() : 0;
+    let containerRunning = false;
+    if (fs.existsSync(OO_COMPOSE_FILE)) containerRunning = await ooContainerRunning();
+    res.json({
+      success: true,
+      dirExists,
+      fontCount,
+      mounted: ffMounted(),
+      onlyOfficeRunning: containerRunning,
+      busy: ffInstalling,
+      relPath: toRel(FONT_DIR),
+      absPath: FONT_DIR
+    });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.post('/api/fonts/createdir', (req, res) => {
+  try {
+    fs.mkdirSync(FONT_DIR, { recursive: true });
+    res.json({ success: true, relPath: toRel(FONT_DIR) });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.get('/api/fonts/add', (req, res) => {
+  if (ffInstalling) return sendErr(res, 'フォント処理がすでに進行中です', 409);
+  if (!fs.existsSync(FF_SCRIPT)) return sendErr(res, 'add-fonts.sh が見つかりません', 500);
+  if (!ffDirExists()) return sendErr(res, 'Fonts フォルダがありません。先に作成してください', 400);
+  const n = ffCountFonts();
+  if (n === 0) return sendErr(res, 'フォントファイル（ttf/otf/woff/woff2）が Fonts フォルダにありません', 400);
+  if (!fs.existsSync(OO_COMPOSE_FILE)) return sendErr(res, 'OnlyOffice が未セットアップです。先に OnlyOffice をインストールしてください', 400);
+  ffInstalling = true;
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  const send = (event, data) => res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+  const log = m => send('log', { message: m });
+
+  log('add-fonts.sh を実行します（フォント ' + n + ' 件を検出）');
+  const child = spawn('bash', [FF_SCRIPT], { cwd: path.dirname(FF_SCRIPT) });
+  let buf = '';
+  const pump = d => {
+    buf += d.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      const clean = line.replace(/\x1b\[[0-9;]*m/g, '');
+      if (clean.trim()) log(clean);
+    }
+  };
+  child.stdout.on('data', pump);
+  child.stderr.on('data', pump);
+  child.on('close', code => {
+    send('done', { ok: code === 0, code, fontCount: n });
+    ffInstalling = false;
+  });
+  child.on('error', err => {
+    send('done', { ok: false, error: err.message || String(err) });
+    ffInstalling = false;
+  });
+});
+
+/* ── バージョン / アップデート / 再起動 ── */
+app.get('/api/version', async (req, res) => {
+  try {
+    let commit = '';
+    try { commit = (await sh('git', ['rev-parse', '--short', 'HEAD'], { cwd: path.join(__dirname, '..') })).stdout.trim(); } catch (e) {}
+    res.json({ success: true, version: PKG.version, commit });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+let upUpdating = false;
+/* server.js.template の変更を、実行中の server.js に再生成して反映する。
+   server/server.js はシークレットを含むため git 管理対象外で、
+   git pull で更新されるのは server.js.template のみ。
+   インストール時と同じ置換（PORT / OO_PORT / ROOT_DIR / OO_SECRET）を、
+   現在の設定値（既存 server.js から抽出）を保持したまま再適用する。 */
+function regenerateServerFromTemplate() {
+  const tpl = path.join(__dirname, 'server.js.template');
+  const out = path.join(__dirname, 'server.js');
+  let cur = '';
+  try { cur = fs.readFileSync(out, 'utf8'); } catch (e) {}
+  const grab = re => { const m = cur.match(re); return m ? m[1] : ''; };
+  const port      = grab(/process\.env\.PORT \|\| '([^']*)'/)        || process.env.PORT || '3362';
+  const ooPort    = grab(/process\.env\.ONLYOFFICE_PORT \|\| '([^']*)'/) || process.env.ONLYOFFICE_PORT || '3322';
+  const rootDir   = grab(/process\.env\.ROOT_DIR \|\| '([^']*)'/)    || process.env.ROOT_DIR || '/';
+  const secret    = ooCurrentServerSecret();
+  let src;
+  try { src = fs.readFileSync(tpl, 'utf8'); } catch (e) { return false; }
+  /* プレースホルダトークン(例: アンダースコア2つ+PORT+アンダースコア2つ)は文字列連結で構成する。
+     インストール時のグローバル sed で関数内の
+     リテラル文字列が書き換えられるのを防ぐため。 */
+  const tok = k => '_' + '_' + k + '_' + '_';
+  src = src.split(tok('PORT')).join(port)
+           .split(tok('OO_PORT')).join(ooPort)
+           .split(tok('ROOT_DIR')).join(rootDir)
+           .split(tok('OO_SECRET')).join(secret);
+  try {
+    fs.writeFileSync(out, src);
+    return true;
+  } catch (e) { return false; }
+}
+
+app.get('/api/update', (req, res) => {
+  if (upUpdating) return sendErr(res, 'アップデートがすでに進行中です', 409);
+  upUpdating = true;
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  const send = (event, data) => res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+  const log = m => send('log', { message: m });
+  const repoDir = path.join(__dirname, '..');
+  (async () => {
+    let oldHead = '';
+    try { oldHead = (await sh('git', ['rev-parse', 'HEAD'], { cwd: repoDir })).stdout.trim(); } catch (e) {}
+    log('GitHub から最新版を取得します (git pull --ff-only)');
+    /* インストーラや npm が書き換える生成物で git pull が失敗するため、
+       設定差分のみを事前に破棄して回復させる。
+       - public/js/app.js: 旧インストーラが ROOT_PREFIX を sed 書き換えしていた
+         (v1.4.0 以降は /api/config で取得するため書き換えは不要)
+       - server/package-lock.json: セットアップ時の npm install が version フィールド等を更新する */
+    for (const f of ['public/js/app.js', 'server/package-lock.json']) {
+      try {
+        await sh('git', ['checkout', '--', f], { cwd: repoDir, timeout: 20000 });
+      } catch (e) {}
+    }
+    const child = spawn('git', ['pull', '--ff-only'], { cwd: repoDir });
+    let buf = '';
+    const pullLines = [];
+    const pump = d => {
+      buf += d.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (line.trim()) { log(line); pullLines.push(line); if (pullLines.length > 50) pullLines.shift(); }
+      }
+    };
+    child.stdout.on('data', pump);
+    child.stderr.on('data', pump);
+    child.on('close', async code => {
+      if (code !== 0) {
+        /* 失敗原因を UI に返す。代表例: ローカル変更の競合、ネットワーク異常、upstream 未設定 */
+        let dirty = '';
+        try { dirty = (await sh('git', ['status', '--porcelain'], { cwd: repoDir, timeout: 20000 })).stdout.trim(); } catch (e) {}
+        const tail = pullLines.filter(l => l.trim()).slice(-8).join('\n').slice(0, 1000);
+        send('done', { ok: false, code,
+          error: 'git pull 失敗 (code ' + code + ')。ローカルの変更を確認してください',
+          dirty, pullOutput: tail });
+        upUpdating = false;
+        return;
+      }
+      let changed = [];
+      try {
+        changed = (await sh('git', ['diff', '--name-only', oldHead + '..HEAD'], { cwd: repoDir })).stdout.split('\n').filter(Boolean);
+      } catch (e) {}
+      const serverChanged = changed.some(f => f.startsWith('server/'));
+      if (serverChanged) {
+        log('サーバー側の変更があります。server.js を再生成します...');
+        regenerateServerFromTemplate();
+      }
+      const needRestart = serverChanged;
+      log(changed.length ? '更新ファイル: ' + changed.length + ' 件' : '更新はありません');
+      if (needRestart) log('サーバー側の変更があるため自動で再起動します...');
+      send('done', { ok: true, changedFiles: changed.length, needRestart, autoRestart: needRestart });
+      upUpdating = false;
+      if (needRestart) {
+        setTimeout(() => {
+          try { regenerateServerFromTemplate(); } catch (e) {}
+          sh('systemctl', ['restart', OO_SERVICE_NAME]).catch(e => console.error('auto restart failed:', e.message));
+        }, 1000);
+      }
+    });
+    child.on('error', err => {
+      send('done', { ok: false, error: err.message || String(err) });
+      upUpdating = false;
+    });
+  })();
+});
+
+app.post('/api/restart', (req, res) => {
+  res.json({ success: true, restarting: true });
+  setTimeout(() => {
+    regenerateServerFromTemplate();
+    sh('systemctl', ['restart', OO_SERVICE_NAME]).catch(e => console.error('restart failed:', e.message));
+  }, 300);
+});
+
+/* ── Web サーバ（公開フォルダ） ── */
+const WEB_SERVE_PORT = WEB_PORT;
+
+let webServer = null;
+let webFolder = '';
+let webServerStarting = false;
+let webStaticMid = express.static(path.join(ROOT_DIR, 'nonexistent'));
+
+const webExpress = express();
+
+function refreshWebStatic() {
+  webStaticMid = express.static(path.join(ROOT_DIR, webFolder), { fallthrough: true });
+}
+
+/* /_status は認証なしのヘルスチェック用。静的配信ミドルウェアより先に登録する
+  （後に登録すると稼働中はフォルダ prefix チェックで 404 になってしまう）。 */
+webExpress.get('/_status', (req, res) => {
+  res.json({ running: !!webFolder && !!webServer, folder: webFolder, port: WEB_SERVE_PORT });
+});
+
+function webSafeAbs(folder, rel) {
+  const abs = path.resolve(ROOT_DIR, folder, rel || '');
+  const base = path.resolve(ROOT_DIR, folder);
+  if (abs !== base && !abs.startsWith(base + path.sep)) return null;
+  return abs;
+}
+
+webExpress.use((req, res, next) => {
+  if (!webFolder) return res.status(503).send('Web server is not running');
+  const folder = webFolder;
+  let p = req.path;
+  if (p === '/') p = '/' + folder + '/';
+  if (p === '/' + folder) p = '/' + folder + '/';
+  if (!p.startsWith('/' + folder + '/')) return res.status(404).send('Not found');
+  /* req.path は Express がデコード済みのため decodeURIComponent しない
+    （二重デコードするとファイル名の % で URIError になる）。 */
+  const rel = p.slice(folder.length + 2);
+  const abs = webSafeAbs(folder, rel);
+  if (!abs) return res.status(403).send('Forbidden');
+  const q = req.url.indexOf('?');
+  const qs = q >= 0 ? req.url.slice(q) : '';
+  try {
+    if (fs.statSync(abs).isDirectory()) {
+      if (fs.existsSync(path.join(abs, 'index.html'))) {
+        req.url = '/' + (rel ? rel.replace(/\/+$/, '') + '/' : '') + 'index.html' + qs;
+        return webStaticMid(req, res, next);
+      }
+      return sendWebListing(res, folder, rel);
+    }
+  } catch (e) {}
+  req.url = '/' + rel + qs;
+  return webStaticMid(req, res, next);
+});
+
+function sendWebListing(res, folder, rel) {
+  const abs = webSafeAbs(folder, rel);
+  if (!abs) return res.status(403).send('Forbidden');
+  let entries;
+  try {
+    entries = fs.readdirSync(abs, { withFileTypes: true });
+  } catch (e) {
+    return res.status(404).send('Not found');
+  }
+  entries.sort((a, b) => {
+    if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
+    return a.name.localeCompare(b.name, 'ja');
+  });
+  const relPath = rel ? ('/' + folder + '/' + rel.replace(/\/+$/, '')) : ('/' + folder);
+  const parentHref = rel && rel.replace(/\/+$/, '')
+    ? encodeURI('/' + folder + '/' + rel.replace(/\/+$/, '').split('/').slice(0, -1).join('/')).replace(/\/$/, '') + '/'
+    : '/';
+  const rows = [];
+  rows.push('<tr><td><a href="' + parentHref + '">..</a></td><td></td><td></td></tr>');
+  for (const e of entries) {
+    let size = '';
+    if (!e.isDirectory()) {
+      try { size = formatWebSize(fs.statSync(path.join(abs, e.name)).size); } catch (err) {}
+    }
+    rows.push('<tr><td><a href="' + encodeURI(e.name) + (e.isDirectory() ? '/' : '') + '">' +
+      (e.isDirectory() ? '📁 ' : '📄 ') + escapeHtml(e.name) + '</a></td><td class="sz">' + (e.isDirectory() ? '-' : size) + '</td></tr>');
+  }
+  const html = '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Index of ' + escapeHtml(relPath) + '</title><style>body{font-family:system-ui,sans-serif;margin:40px auto;max-width:800px;padding:0 16px;color:#222}a{color:#0b5cad;text-decoration:none}a:hover{text-decoration:underline}table{width:100%;border-collapse:collapse}td{padding:6px 10px;border-bottom:1px solid #eee}td.sz{text-align:right;color:#666;white-space:nowrap}h1{font-size:18px;font-weight:600}</style></head><body><h1>Index of ' + escapeHtml(relPath) + '</h1><table>' + rows.join('') + '</table></body></html>';
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  return res.send(html);
+}
+
+function formatWebSize(b) {
+  if (b < 1024) return b + ' B';
+  const k = 1024, s = ['KB', 'MB', 'GB', 'TB', 'PB', 'EB'], i = Math.min(Math.floor(Math.log(b) / Math.log(k)) - 1, s.length - 1);
+  return (b / Math.pow(k, i + 1)).toFixed(1) + ' ' + s[Math.max(i, 0)];
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/* フロントエンドの表示用設定（ROOT_PREFIX を sed 書き換えなしで取得させる） */
+app.get('/api/config', (req, res) => {
+  res.json({ success: true, rootPrefix: ROOT_DIR });
+});
+
+/* ── お気に入り（サーバ側保持・全クライアント共有） ── */
+const FAV_FILE = '/var/lib/selfex/favorites.json';
+
+function favLoad() {
+  try {
+    const j = JSON.parse(fs.readFileSync(FAV_FILE, 'utf8'));
+    const list = Array.isArray(j) ? j : (Array.isArray(j.favorites) ? j.favorites : []);
+    const out = [];
+    const seen = new Set();
+    for (const f of list) {
+      const p = String((f && f.path) || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      if (!p || p === '.' || seen.has(p)) continue;
+      if (p.split('/').includes('..')) continue;
+      seen.add(p);
+      out.push({ path: p, name: String((f && f.name) || p.split('/').pop() || p) });
+    }
+    return out;
+  } catch (e) { return []; }
+}
+
+function favSave(list) {
+  try { fs.mkdirSync(path.dirname(FAV_FILE), { recursive: true }); } catch (e) {}
+  const tmp = FAV_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 2));
+  fs.renameSync(tmp, FAV_FILE);
+}
+
+app.get('/api/favorites', (req, res) => {
+  res.json({ success: true, favorites: favLoad() });
+});
+
+app.post('/api/favorites', (req, res) => {
+  try {
+    const raw = String((req.body && req.body.path) || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!raw || raw === '.' || raw.split('/').includes('..')) return sendErr(res, 'パスが不正です');
+    let abs;
+    try { abs = safeResolve(raw); } catch (e) { return sendErr(res, 'パスが不正です'); }
+    try { if (!isDir(abs)) return sendErr(res, 'フォルダではありません'); } catch (e) { return sendErr(res, 'フォルダが見つかりません'); }
+    const name = String((req.body && req.body.name) || raw.split('/').pop() || raw);
+    const list = favLoad();
+    if (!list.some(f => f.path === raw)) {
+      list.push({ path: raw, name });
+      favSave(list);
+    }
+    res.json({ success: true, favorites: list });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.delete('/api/favorites', (req, res) => {
+  try {
+    const raw = String((req.body && req.body.path) || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const list = favLoad().filter(f => f.path !== raw);
+    favSave(list);
+    res.json({ success: true, favorites: list });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+/* 全置換（初回マイグレーション・複数クライアントの同期用） */
+app.put('/api/favorites', (req, res) => {
+  try {
+    const input = Array.isArray(req.body.favorites) ? req.body.favorites : [];
+    const out = [];
+    const seen = new Set();
+    for (const f of input) {
+      const p = String((f && f.path) || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      if (!p || p === '.' || seen.has(p)) continue;
+      if (p.split('/').includes('..')) continue;
+      try {
+        const abs = safeResolve(p);
+        if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) continue;
+      } catch (e) { continue; }
+      seen.add(p);
+      out.push({ path: p, name: String((f && f.name) || p.split('/').pop() || p) });
+      if (out.length >= 500) break;
+    }
+    favSave(out);
+    res.json({ success: true, favorites: out });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+async function tailnetHostname() {
+  try {
+    const out = (await sh('tailscale', ['whoami', '--json'], { timeout: 10000 })).stdout;
+    const j = JSON.parse(out);
+    if (j && j.Node && j.Node.Name) return j.Node.Name.replace(/\.$/, '');
+  } catch (e) {}
+  try {
+    const j = JSON.parse((await sh('tailscale', ['status', '--self', '--json'], { timeout: 10000 })).stdout);
+    if (j && j.Self && j.Self.DNSName) return j.Self.DNSName.replace(/\.$/, '');
+  } catch (e) {}
+  return '';
+}
+
+/* 公開フォルダのパス正規化（ホスト直インストール対応: 絶対パス入力可）。
+   入力は絶対パス (/mnt/share) でも ROOT_DIR からの相対パスでも受け付け、
+   ROOT_DIR 内の相対形 { rel, abs } にそろえて返す。 */
+function normSharePath(input) {
+  let raw = String(input || '').trim().replace(/\\/g, '/');
+  if (!raw) throw new Error('公開するフォルダのパスを入力してください');
+  raw = raw.replace(/\/+/g, '/');
+  if (raw.length > 1) raw = raw.replace(/\/+$/, '');
+  if (!raw || raw === '.') throw new Error('公開するフォルダのパスを入力してください');
+  if (/[\[\]\n\r]/.test(raw)) throw new Error('パスに使用できない文字が含まれています');
+  const abs = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(ROOT_DIR, raw);
+  const check = path.relative(ROOT_DIR, abs);
+  if (check === '..' || check.startsWith('..' + path.sep) || path.isAbsolute(check)) {
+    throw new Error('パスが不正です（公開範囲外です）');
+  }
+  const rel = check === '' ? '' : check.split(path.sep).join('/');
+  if (!rel || rel === '.') throw new Error('公開するフォルダのパスを入力してください');
+  if (rel.split('/').includes('..')) throw new Error('パスに .. は使用できません');
+  if (/[\[\]\n\r]/.test(rel)) throw new Error('パスに使用できない文字が含まれています');
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
+    throw new Error('公開するフォルダが見つかりません: ' + String(input).trim());
+  }
+  return { rel, abs };
+}
+
+function shareNameOf(rel) {
+  const base = String(rel || '').split('/').filter(Boolean).pop() || '';
+  if (!base || /[\[\]\n\r]/.test(base)) throw new Error('フォルダ名に使用できない文字が含まれています');
+  return base;
+}
+
+async function startWebServer(folderInput) {
+  if (webServerStarting) throw new Error('すでに処理中です');
+  const { rel: folder, abs } = normSharePath(folderInput);
+  if (webServer && webFolder === folder) return null;
+  if (webServer && webFolder !== folder) {
+    await stopWebServer();
+  }
+  webServerStarting = true;
+  try {
+    webFolder = folder;
+    refreshWebStatic();
+    if (!webServer) {
+      const srv = http.createServer(webExpress);
+      await new Promise((resolve, reject) => {
+        srv.once('error', reject);
+        srv.listen(WEB_SERVE_PORT, '127.0.0.1', resolve);
+      });
+      webServer = srv;
+    }
+    // Tailscale Serve で 3358 を公開
+    const serveStatus = (await sh('tailscale', ['serve', 'status'], { timeout: 15000 }).catch(() => ({ stdout: '' }))).stdout || '';
+    if (new RegExp(':' + WEB_SERVE_PORT + '(\\b|$)').test(serveStatus)) {
+      // 既に登録済みなら設定を付け替え
+      await sh('tailscale', ['serve', '--https=' + WEB_SERVE_PORT, 'off'], { timeout: 20000 }).catch(() => {});
+    }
+    await sh('tailscale', ['serve', '--bg', '--https=' + WEB_SERVE_PORT, 'http://127.0.0.1:' + WEB_SERVE_PORT], { timeout: 30000 });
+    try { webWriteSaved(folder, webReadSaved().autostart); } catch (e) {}
+    return { folder, port: WEB_SERVE_PORT };
+  } catch (e) {
+    webFolder = '';
+    throw e;
+  } finally {
+    webServerStarting = false;
+  }
+}
+
+async function stopWebServer() {
+  if (webServerStarting) throw new Error('すでに処理中です');
+  webFolder = '';
+  if (webServer) {
+    const srv = webServer;
+    webServer = null;
+    await new Promise(resolve => srv.close(() => resolve()));
+  }
+  await sh('tailscale', ['serve', '--https=' + WEB_SERVE_PORT, 'off'], { timeout: 20000 }).catch(() => {});
+  return true;
+}
+
+/* ── Web サーバの自動起動（状態ファイル） ── */
+const WEB_STATE_FILE = '/var/lib/selfex/webserver.json';
+
+function webReadSaved() {
+  try {
+    const j = JSON.parse(fs.readFileSync(WEB_STATE_FILE, 'utf8'));
+    if (j && typeof j === 'object') return { folder: j.folder || '', autostart: j.autostart !== false };
+  } catch (e) {}
+  return { folder: '', autostart: true };
+}
+
+function webWriteSaved(folder, autostart) {
+  try { fs.mkdirSync(path.dirname(WEB_STATE_FILE), { recursive: true }); } catch (e) {}
+  fs.writeFileSync(WEB_STATE_FILE, JSON.stringify({ folder: folder || '', autostart: autostart !== false }, null, 2));
+}
+
+app.get('/api/webserver/folders', (req, res) => {
+  try {
+    const dirs = [];
+    for (const ent of fs.readdirSync(ROOT_DIR, { withFileTypes: true })) {
+      if (ent.isDirectory()) dirs.push(ent.name);
+    }
+    dirs.sort((a, b) => a.localeCompare(b, 'ja'));
+    res.json({ success: true, folders: dirs });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.get('/api/webserver/status', async (req, res) => {
+  try {
+    const host = await tailnetHostname();
+    const tailnetBase = host ? ('https://' + host + ':' + WEB_SERVE_PORT) : '';
+    const saved = webReadSaved();
+    res.json({
+      success: true,
+      running: !!webFolder && !!webServer,
+      folder: webFolder,
+      port: WEB_SERVE_PORT,
+      tailnetBase,
+      starting: webServerStarting,
+      savedFolder: saved.folder,
+      autostart: saved.autostart
+    });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.post('/api/webserver/start', async (req, res) => {
+  try {
+    const input = String((req.body && req.body.folder) || '').trim();
+    if (!input) return sendErr(res, '公開するフォルダのパスを入力してください');
+    let folder = input;
+    try { folder = normSharePath(input).rel; } catch (e) { return sendErr(res, e.message); }
+    const r = await startWebServer(folder);
+    res.json({ success: true, folder, port: WEB_SERVE_PORT, started: !!r });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.post('/api/webserver/stop', async (req, res) => {
+  try {
+    await stopWebServer();
+    res.json({ success: true });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.post('/api/webserver/autostart', (req, res) => {
+  try {
+    const on = !(req.body && req.body.enabled === false);
+    const saved = webReadSaved();
+    webWriteSaved(webFolder || saved.folder, on);
+    res.json({ success: true, autostart: on });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+/* ── Samba（Windows ファイル共有） ── */
+const SMB_CONF = '/etc/samba/smb.conf';
+const SMB_MANAGED_CONF = '/etc/samba/selfex.conf';
+const SMB_STATE_FILE = '/etc/samba/selfex.json';
+let smbInstalling = false;
+let smbBusy = false;
+
+function smbIsInstalled() {
+  try {
+    if (fs.existsSync('/usr/sbin/smbd') || fs.existsSync('/usr/bin/smbd')) return true;
+  } catch (e) {}
+  return false;
+}
+
+/* Samba のサービス名は OS で異なる。Debian 系は smbd、Arch 系（CachyOS 含む）は smb/nmb */
+function smbServiceNames() {
+  return osInfo().isArch ? ['smb', 'nmb'] : ['smbd'];
+}
+
+async function smbDaemonActive() {
+  for (const svc of smbServiceNames()) {
+    try {
+      await sh('systemctl', ['is-active', '--quiet', svc], { timeout: 10000 });
+      return true;
+    } catch (e) {}
+  }
+  try {
+    const r = await sh('pgrep', ['smbd'], { timeout: 10000 });
+    return r.stdout.trim().length > 0;
+  } catch (e) {}
+  return false;
+}
+
+async function smbAutostartEnabled() {
+  for (const svc of smbServiceNames()) {
+    try {
+      const r = await sh('systemctl', ['is-enabled', svc], { timeout: 10000 });
+      if (r.stdout.trim() === 'enabled') return true;
+    } catch (e) {
+      if (e && e.stdout && String(e.stdout).trim() === 'enabled') return true;
+    }
+  }
+  return false;
+}
+
+/* Samba 関連サービスを有効化＋起動する（失敗したサービスは無視） */
+async function smbEnableStart() {
+  let ok = false;
+  for (const svc of smbServiceNames()) {
+    try { await sh('systemctl', ['enable', '--now', svc], { timeout: 60000 }); ok = true; } catch (e) {}
+  }
+  if (!ok && !osInfo().isArch) {
+    try { await sh('service', ['smbd', 'start'], { timeout: 60000 }); ok = true; } catch (e) {}
+  }
+  return ok;
+}
+
+async function smbSetAutostart(on) {
+  for (const svc of smbServiceNames()) {
+    try { await sh('systemctl', [on ? 'enable' : 'disable', svc], { timeout: 30000 }); } catch (e) {}
+  }
+}
+
+function smbReadState() {
+  try {
+    const j = JSON.parse(fs.readFileSync(SMB_STATE_FILE, 'utf8'));
+    if (j && typeof j === 'object') return j;
+  } catch (e) {}
+  return null;
+}
+
+function smbWriteState(s) {
+  try { fs.mkdirSync(path.dirname(SMB_STATE_FILE), { recursive: true }); } catch (e) {}
+  fs.writeFileSync(SMB_STATE_FILE, JSON.stringify(s, null, 2), { mode: 0o600 });
+}
+
+function smbManagedContent() {
+  try { return fs.readFileSync(SMB_MANAGED_CONF, 'utf8'); } catch (e) { return ''; }
+}
+
+function smbShareBlock(share, absPath, username, guestOk, readonly, forceUser) {
+  const lines = [
+    '# Generated by selfEx - DO NOT EDIT',
+    '# ' + new Date().toISOString(),
+    '',
+    '[global]',
+    '  map to guest = Bad User',
+    '  guest account = nobody',
+    '',
+    '[' + share + ']',
+    '  path = ' + absPath,
+    '  browseable = yes',
+    '  guest ok = ' + (guestOk ? 'yes' : 'no'),
+    '  read only = ' + (readonly ? 'yes' : 'no'),
+    '  create mask = 0644',
+    '  directory mask = 0755'
+  ];
+  if (forceUser) lines.push('  force user = ' + forceUser);
+  if (!guestOk && username) lines.push('  valid users = ' + username);
+  lines.push('');
+  return lines.join('\n');
+}
+
+async function smbOwnerName(absPath) {
+  try {
+    const st = fs.statSync(absPath);
+    const r = await sh('id', ['-nu', String(st.uid)], { timeout: 10000 });
+    const name = r.stdout.trim();
+    if (name) return name;
+  } catch (e) {}
+  return 'root';
+}
+
+async function smbSambaUserExists(username) {
+  try {
+    const r = await sh('pdbedit', ['-L'], { timeout: 15000 });
+    return r.stdout.split('\n').some(l => l.split(':')[0] === username);
+  } catch (e) { return false; }
+}
+
+/* ログイン不可シェルの実在パスを返す（Arch 系は /usr/bin/nologin） */
+function smbLoginShell() {
+  for (const p of ['/usr/sbin/nologin', '/usr/bin/nologin']) {
+    try { if (fs.statSync(p).isFile()) return p; } catch (e) {}
+  }
+  return '/bin/false';
+}
+
+async function smbEnsureSystemUser(username) {
+  try {
+    await sh('id', [username], { timeout: 10000 });
+    return;
+  } catch (e) {}
+  await sh('useradd', ['-M', '-s', smbLoginShell(), username], { timeout: 30000 });
+}
+
+function smbSetPassword(username, password) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('smbpasswd', ['-a', '-s', username]);
+    let stderr = '';
+    child.stderr.on('data', d => { stderr += d.toString(); });
+    child.on('error', reject);
+    child.on('close', code => {
+      if (code !== 0) return reject(new Error('smbpasswd 失敗 (code ' + code + '): ' + stderr.trim()));
+      spawn('smbpasswd', ['-e', username]).on('close', () => resolve());
+    });
+    child.stdin.write(password + '\n');
+    child.stdin.write(password + '\n');
+    child.stdin.end();
+  });
+}
+
+async function smbReload() {
+  try {
+    await sh('smbcontrol', ['all', 'reload-config'], { timeout: 30000 });
+    return;
+  } catch (e) {}
+  for (const svc of smbServiceNames()) {
+    try {
+      await sh('systemctl', ['reload', svc], { timeout: 30000 });
+      return;
+    } catch (e) {}
+  }
+  for (const svc of smbServiceNames()) {
+    try {
+      await sh('systemctl', ['restart', svc], { timeout: 60000 });
+      return;
+    } catch (e) {}
+  }
+  throw new Error('Samba サービスの再起動に失敗しました');
+}
+
+function smbEnsureInclude() {
+  let main = '';
+  try { main = fs.readFileSync(SMB_CONF, 'utf8'); } catch (e) {
+    /* Arch 系（CachyOS 含む）の pacman 版 samba は既定の smb.conf を同梱しないため、
+       存在しない場合は最小構成を新規作成する（Debian 系は apt が雛形を配置する）。 */
+    try { fs.mkdirSync(path.dirname(SMB_CONF), { recursive: true }); } catch (e2) {}
+    main = [
+      '# Generated by selfEx',
+      '[global]',
+      '  workgroup = WORKGROUP',
+      '  server string = selfEx Samba Server',
+      '  security = user',
+      '  map to guest = Bad User',
+      '  log file = /var/log/samba/%m.log',
+      '  max log size = 1000',
+      '',
+      '# Added by selfEx',
+      'include = ' + SMB_MANAGED_CONF,
+      ''
+    ].join('\n');
+    fs.writeFileSync(SMB_CONF, main);
+    return;
+  }
+  if (!main.includes('selfex.conf')) {
+    fs.appendFileSync(SMB_CONF, '\n# Added by selfEx\ninclude = ' + SMB_MANAGED_CONF + '\n');
+  }
+}
+
+async function smbServerIps() {
+  try {
+    const r = await sh('hostname', ['-I'], { timeout: 10000 });
+    const ips = r.stdout.split(/\s+/).map(s => s.trim()).filter(s => s && !s.startsWith('127.'));
+    if (ips.length) return ips;
+  } catch (e) {}
+  /* hostname コマンドが無い環境（Arch 系の最小構成など）は ip コマンドで取得 */
+  try {
+    const r = await sh('ip', ['-o', '-4', 'addr', 'show'], { timeout: 10000 });
+    const ips = [];
+    for (const m of r.stdout.matchAll(/inet\s+(\d+\.\d+\.\d+\.\d+)/g)) {
+      if (!m[1].startsWith('127.')) ips.push(m[1]);
+    }
+    return ips;
+  } catch (e) { return []; }
+}
+
+function smbValidateFolder(folderInput) {
+  /* パス入力対応: 絶対パス・相対パスを受け付け、{ rel, abs } を返す */
+  return normSharePath(folderInput);
+}
+
+function smbValidateUsername(username) {
+  if (!/^[a-z_][a-z0-9_-]{0,31}$/i.test(username)) {
+    throw new Error('ユーザー名は英数字・_-・最大32文字で入力してください');
+  }
+}
+
+app.get('/api/samba/folders', (req, res) => {
+  try {
+    const dirs = [];
+    for (const ent of fs.readdirSync(ROOT_DIR, { withFileTypes: true })) {
+      if (ent.isDirectory()) dirs.push(ent.name);
+    }
+    dirs.sort((a, b) => a.localeCompare(b, 'ja'));
+    res.json({ success: true, folders: dirs });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.get('/api/samba/status', async (req, res) => {
+  try {
+    const installed = smbIsInstalled();
+    const active = installed ? await smbDaemonActive() : false;
+    const state = smbReadState();
+    const content = installed ? smbManagedContent() : '';
+    const shareActive = !!(state && state.enabled && state.share && content.includes('[' + state.share + ']'));
+    const ips = installed ? await smbServerIps() : [];
+    const tailnet = installed ? await tailnetHostname() : '';
+    const autostart = installed ? await smbAutostartEnabled() : false;
+    res.json({
+      success: true,
+      installed,
+      running: shareActive && active,
+      smbdActive: active,
+      share: state ? {
+        folder: state.folder || '',
+        share: state.share || '',
+        username: state.username || '',
+        guestOk: !!state.guestOk,
+        readonly: !!state.readonly,
+        enabled: !!state.enabled
+      } : null,
+      ips,
+      tailnet,
+      autostart,
+      installing: smbInstalling,
+      busy: smbBusy
+    });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.get('/api/samba/install', (req, res) => {
+  if (smbInstalling) return sendErr(res, 'セットアップがすでに進行中です', 409);
+  if (smbIsInstalled()) return sendErr(res, 'Samba はすでにインストールされています', 400);
+  smbInstalling = true;
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  const send = (event, data) => res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+  const log = m => send('log', { message: m });
+  (async () => {
+    try {
+      log('Samba のセットアップを開始します');
+      if (osInfo().isArch) {
+        log('pacman で Samba をインストール中...（数分かかる場合があります）');
+        await pkgInstall(['samba']);
+      } else {
+        log('パッケージリストを更新中...');
+        await sh('apt-get', ['update'], { timeout: 600000 });
+        log('Samba をインストール中...（数分かかる場合があります）');
+        await sh('bash', ['-c', 'DEBIAN_FRONTEND=noninteractive apt-get install -y samba'], { timeout: 1800000 });
+      }
+      log('設定ファイルを確認中...');
+      smbEnsureInclude();
+      log('設定ファイルの include を確認しました');
+      try {
+        if (!fs.existsSync(SMB_MANAGED_CONF)) {
+          fs.writeFileSync(SMB_MANAGED_CONF, '# Managed by selfEx - no shares configured\n');
+        }
+      } catch (e) {}
+      log('Samba サービスを有効化・起動中...');
+      if (!(await smbEnableStart())) {
+        log('警告: サービスの自動起動に失敗しました。共有設定時に再試行します');
+      }
+      log('Samba のインストールが完了しました！');
+      send('done', { ok: true });
+    } catch (e) {
+      const detail = (e.stderr || e.stdout || e.message || String(e)).toString().slice(0, 500);
+      send('done', { ok: false, error: detail });
+    } finally {
+      smbInstalling = false;
+    }
+  })();
+});
+
+app.post('/api/samba/start', async (req, res) => {
+  if (smbBusy) return sendErr(res, 'すでに処理中です', 409);
+  try {
+    if (!smbIsInstalled()) return sendErr(res, 'Samba がインストールされていません');
+    const body = req.body || {};
+    const folderInput = String(body.folder || '').trim();
+    const guestOk = !!body.guestOk;
+    const readonly = !!body.readonly;
+    const username = String(body.username || '').trim();
+    const password = String(body.password || '');
+    let folder, abs, share;
+    try {
+      const v = smbValidateFolder(folderInput);
+      folder = v.rel; abs = v.abs; share = shareNameOf(v.rel);
+    } catch (e) { return sendErr(res, e.message); }
+    if (!guestOk) {
+      if (!username) return sendErr(res, 'ユーザー名を入力してください（匿名の場合は匿名アクセスを有効にしてください）');
+      smbValidateUsername(username);
+      const isNew = !(await smbSambaUserExists(username));
+      if (isNew && !password) return sendErr(res, '新規ユーザーのためパスワードを入力してください');
+    }
+    smbBusy = true;
+    try {
+      if (!guestOk) {
+        await smbEnsureSystemUser(username);
+        if (password) await smbSetPassword(username, password);
+        else if (!(await smbSambaUserExists(username))) {
+          return sendErr(res, 'パスワードを入力してください');
+        }
+      }
+      const forceUser = await smbOwnerName(abs);
+      smbEnsureInclude();
+      fs.writeFileSync(SMB_MANAGED_CONF, smbShareBlock(share, abs, username, guestOk, readonly, forceUser));
+      try {
+        await sh('testparm', ['-s'], { timeout: 30000 });
+      } catch (e) {
+        throw new Error('smb.conf の検証に失敗しました: ' + ((e.stderr || e.message || '').toString().slice(0, 300)));
+      }
+      try { fs.chmodSync(abs, 0o755); } catch (e) {}
+      await smbEnableStart();
+      await smbReload();
+      smbWriteState({ folder, share, username: guestOk ? '' : username, guestOk, readonly, enabled: true });
+      const ips = await smbServerIps();
+      res.json({ success: true, folder, share, guestOk, readonly, ips });
+    } finally {
+      smbBusy = false;
+    }
+  } catch (e) {
+    smbBusy = false;
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.post('/api/samba/stop', async (req, res) => {
+  if (smbBusy) return sendErr(res, 'すでに処理中です', 409);
+  try {
+    if (!smbIsInstalled()) return sendErr(res, 'Samba がインストールされていません');
+    smbBusy = true;
+    try {
+      const prev = smbReadState() || {};
+      fs.writeFileSync(SMB_MANAGED_CONF, '# Managed by selfEx - no shares configured\n');
+      await smbReload().catch(() => {});
+      smbWriteState({
+        folder: prev.folder || '',
+        share: prev.share || '',
+        username: prev.username || '',
+        guestOk: !!prev.guestOk,
+        readonly: !!prev.readonly,
+        enabled: false
+      });
+      res.json({ success: true });
+    } finally {
+      smbBusy = false;
+    }
+  } catch (e) {
+    smbBusy = false;
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+app.post('/api/samba/autostart', async (req, res) => {
+  try {
+    if (!smbIsInstalled()) return sendErr(res, 'Samba がインストールされていません');
+    const on = !(req.body && req.body.enabled === false);
+    await smbSetAutostart(on);
+    res.json({ success: true, autostart: on });
+  } catch (e) {
+    sendErr(res, e.message, e.status || 500);
+  }
+});
+
+/* ── バックアップ（rsync + SSH。selfphoto のバックアップ機能と同方式） ──
+   ソース複数・ターゲット1箇所。各ソースはそのフォルダを起点として、
+   ターゲット直下に同名フォルダを作成して以下を同期する。
+   （例: ソース /opt/1・/opt/2 → ターゲット /backup/1・/backup/2）
+   固定オプション: -r -t -u -v --progress（除外: .upload-tmp/）。
+   ミラーリングON時は --delete を追加し、ソースに無いファイルを削除する。 */
+const BK_FILE = '/var/lib/selfex/backup.json';
+const BK_FIXED_OPTS = ['-r', '-t', '-u', '-v', '--progress'];
+const BK_EXCLUDE = '.upload-tmp/';
+const BK_INTERVALS = [60, 300, 900, 1800, 3600];
+const BK_DEFAULT_INTERVAL = 300;
+const BK_WATCH_MODES = ['interval', 'time'];
+const BK_DEFAULT_TIMES = ['02:00'];
+const BK_DEFAULT_DAYS = [0, 1, 2, 3, 4, 5, 6];
+const BK_TIME_POLL_SEC = 15;
+const BK_SSH_TIMEOUT = 20000;
+let bkRunning = false;
+let bkLastRun = null;
+let bkWatchTimer = null;
+let bkLastFiredMinute = null;
+let bkSshpassInstalling = false;
+
+function bkHas(cmd) {
+  const dirs = String(process.env.PATH || '/usr/bin:/bin').split(':');
+  return dirs.some(d => { try { return fs.statSync(path.join(d, cmd)).isFile(); } catch (e) { return false; } });
+}
+
+function bkDefaultConfig() {
+  return {
+    sources: [],
+    target: '',
+    mirror: false,
+    ssh: { enabled: false, host: '', user: '', port: '22', key: '', password: '' },
+    watch: { enabled: false, mode: 'interval', intervalSec: BK_DEFAULT_INTERVAL,
+      times: BK_DEFAULT_TIMES.slice(), days: BK_DEFAULT_DAYS.slice() },
+    lastRun: null
+  };
+}
+
+function bkLoad() {
+  const cfg = bkDefaultConfig();
+  try {
+    if (fs.existsSync(BK_FILE)) {
+      const saved = JSON.parse(fs.readFileSync(BK_FILE, 'utf8'));
+      if (saved && typeof saved === 'object') {
+        if (Array.isArray(saved.sources)) cfg.sources = saved.sources.filter(s => typeof s === 'string');
+        if (typeof saved.target === 'string') cfg.target = saved.target;
+        if ('mirror' in saved) cfg.mirror = !!saved.mirror;
+        if (saved.ssh && typeof saved.ssh === 'object') {
+          for (const k of ['enabled', 'host', 'user', 'port', 'key', 'password']) {
+            if (k in saved.ssh) cfg.ssh[k] = k === 'enabled' ? !!saved.ssh[k] : String(saved.ssh[k] || '');
+          }
+        }
+        if (saved.watch && typeof saved.watch === 'object') {
+          cfg.watch = bkNormWatch(Object.assign({}, cfg.watch, saved.watch));
+        }
+        /* bkLoad は純粋な読み取り専用にする。以前はここで bkLastRun を上書きしており、
+           bkFinish() 内の bkLoad() が確定直後の実行結果をディスクの古い値で
+           消し去っていた（初回実行の記録だけが残り続け、2回目以降がUIに反映されない）。 */
+        if (saved.lastRun && typeof saved.lastRun === 'object') { cfg.lastRun = saved.lastRun; }
+      }
+    }
+  } catch (e) {}
+  return cfg;
+}
+
+function bkSave(cfg) {
+  try { fs.mkdirSync(path.dirname(BK_FILE), { recursive: true }); } catch (e) {}
+  const tmp = BK_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2));
+  fs.renameSync(tmp, BK_FILE);
+  try { fs.chmodSync(BK_FILE, 0o600); } catch (e) {}
+}
+
+function bkParseTime(s) {
+  const m = String(s == null ? '' : s).trim().match(/^(\d{1,2}):(\d{1,2})$/);
+  if (!m) return null;
+  const h = parseInt(m[1], 10), mi = parseInt(m[2], 10);
+  if (h < 0 || h > 23 || mi < 0 || mi > 59) return null;
+  return ('0' + h).slice(-2) + ':' + ('0' + mi).slice(-2);
+}
+
+function bkNormWatch(w) {
+  const src = (w && typeof w === 'object') ? w : {};
+  let mode = String(src.mode || 'interval');
+  if (BK_WATCH_MODES.indexOf(mode) < 0) mode = 'interval';
+  let iv = parseInt(src.intervalSec, 10);
+  if (!BK_INTERVALS.includes(iv)) iv = BK_DEFAULT_INTERVAL;
+  let times = [];
+  const rawTimes = Array.isArray(src.times) ? src.times : [src.times];
+  for (const t of rawTimes) {
+    const p = bkParseTime(t);
+    if (p && times.indexOf(p) < 0) times.push(p);
+    if (times.length >= 10) break;
+  }
+  if (!times.length) times = BK_DEFAULT_TIMES.slice();
+  let days = [];
+  const rawDays = Array.isArray(src.days) ? src.days : [];
+  for (const d of rawDays) {
+    const di = parseInt(d, 10);
+    if (di >= 0 && di <= 6 && days.indexOf(di) < 0) days.push(di);
+  }
+  if (!days.length) days = BK_DEFAULT_DAYS.slice();
+  days.sort();
+  return { enabled: !!src.enabled, mode, intervalSec: iv, times, days };
+}
+
+function bkNormSources(list) {
+  const out = [];
+  for (const s of (Array.isArray(list) ? list : [])) {
+    const t = String(s || '').trim().replace(/^\/+|\/+$/g, '');
+    if (!t || t === '.' || t === '..' || t.includes('\\')) continue;
+    if (t.split('/').includes('..')) continue;
+    if (!out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+function bkCheckSourceDir(rel) {
+  if (!rel) return 'source required';
+  let abs;
+  try { abs = safeResolve(rel); } catch (e) { return 'invalid source path'; }
+  try {
+    if (!fs.statSync(abs).isDirectory()) return 'source is not a folder: ' + rel;
+  } catch (e) { return 'source not found: ' + rel; }
+  return null;
+}
+
+/* 保存時バリデーション（target 空は許容）。実行時は forRun=true で厳密に。 */
+function bkValidate(cfg, forRun) {
+  const ssh = cfg.ssh || {};
+  for (const s of (cfg.sources || [])) {
+    const err = bkCheckSourceDir(s);
+    if (err) return err;
+  }
+  if (forRun && (!cfg.sources || !cfg.sources.length)) return 'source required';
+  const tgt = String(cfg.target || '').trim();
+  if (forRun && !tgt) return 'target required';
+  if (tgt) {
+    if (ssh.enabled && (ssh.host || '').trim()) {
+      const rp = bkParseRemote(tgt);
+      if (!rp || !/^(\/|~)/.test(rp)) return 'remote target must be absolute path';
+    } else if (!path.isAbsolute(tgt)) {
+      return 'target must be absolute';
+    }
+  }
+  if (ssh.enabled && !(ssh.host || '').trim()) return 'ssh host required';
+  const w = bkNormWatch(cfg.watch || {});
+  if (!BK_INTERVALS.includes(w.intervalSec)) return 'bad interval';
+  if (w.mode === 'time') {
+    if (!w.times.length) return 'bad time';
+    for (const t of w.times) { if (!bkParseTime(t)) return 'bad time'; }
+    if (!w.days.length || w.days.some(d => !(d >= 0 && d <= 6))) return 'bad days';
+  }
+  return null;
+}
+
+function bkSshDest(ssh) {
+  const host = String((ssh || {}).host || '').trim();
+  const user = String((ssh || {}).user || '').trim();
+  return user ? (user + '@' + host) : host;
+}
+
+function bkSshArgs(ssh) {
+  const args = ['ssh', '-o', 'StrictHostKeyChecking=no', '-o', 'ConnectTimeout=10'];
+  const port = String((ssh || {}).port || '22').trim() || '22';
+  if (port !== '22') args.push('-p', port);
+  const key = String((ssh || {}).key || '').trim();
+  if (key) args.push('-i', key);
+  return args;
+}
+
+function bkSshEnv(ssh) {
+  const pw = String((ssh || {}).password || '');
+  if (pw && bkHas('sshpass')) return { SSHPASS: pw };
+  return {};
+}
+
+function bkSshPrefix(ssh) {
+  return Object.keys(bkSshEnv(ssh)).length ? ['sshpass', '-e'] : [];
+}
+
+function bkParseRemote(tgt) {
+  const t = String(tgt || '').trim();
+  if (t.includes(':')) return t.slice(t.lastIndexOf(':') + 1).trim() || t;
+  return t;
+}
+
+function bkExec(cmd, args, envAdd, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, {
+      timeout: timeoutMs || 30000,
+      maxBuffer: 4 * 1024 * 1024,
+      env: Object.assign({}, process.env, envAdd || {})
+    }, (err, stdout, stderr) => {
+      if (err) { err.stdout = stdout; err.stderr = stderr; return reject(err); }
+      resolve({ stdout: stdout || '', stderr: stderr || '' });
+    });
+  });
+}
+
+function bkSshDiag(ssh) {
+  let runUser = 'uid=' + (typeof process.getuid === 'function' ? process.getuid() : '?');
+  try { runUser = require('os').userInfo().username; } catch (e) {}
+  const home = require('os').homedir();
+  const key = String((ssh || {}).key || '').trim();
+  const keyInfo = { specified: !!key };
+  if (key) {
+    try {
+      const st = fs.statSync(key);
+      keyInfo.path = key;
+      keyInfo.exists = st.isFile();
+      try { fs.accessSync(key, fs.constants.R_OK); keyInfo.readable = true; } catch (e) { keyInfo.readable = false; }
+    } catch (e) { keyInfo.path = key; keyInfo.exists = false; keyInfo.readable = false; }
+  }
+  const defaults = [];
+  for (const n of ['id_ed25519', 'id_ecdsa', 'id_rsa']) {
+    try { if (fs.statSync(path.join(home, '.ssh', n)).isFile()) defaults.push(n); } catch (e) {}
+  }
+  return {
+    runUser, home,
+    sshpassAvailable: bkHas('sshpass'),
+    passwordSet: !!((ssh || {}).password),
+    key: keyInfo,
+    defaultKeys: defaults
+  };
+}
+
+function bkKnownHostsPath() {
+  try { return path.join(require('os').homedir(), '.ssh', 'known_hosts'); }
+  catch (e) { return '/root/.ssh/known_hosts'; }
+}
+
+/* ssh のホスト鍵エラーを検出する。
+   - REMOTE HOST IDENTIFICATION HAS CHANGED (接続先の作り直し等で鍵が変わった)
+   - Offending XXX key in /root/.ssh/known_hosts:3 (古い登録が残っている)
+   - Host key verification failed (初回・不一致で検証失敗)
+   検出したら fingerprint / known_hosts 行番号等も抜き出して返す。 */
+function bkParseHostKeyError(log) {
+  const s = String(log || '');
+  const changed = /REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(s)
+    || /Offending \S+ key in \S*known_hosts/i.test(s)
+    || /Host key verification failed/i.test(s);
+  if (!changed) return { changed: false };
+  let fingerprint = '';
+  let m = s.match(/fingerprint for \S+ key[^\n]*?is:? ([A-Za-z0-9+/=:_-]+)/i)
+    || s.match(/(SHA256:[A-Za-z0-9+/=]+)/);
+  if (m) fingerprint = m[1];
+  let knownHosts = '', line = '';
+  m = s.match(/Offending \S+ key in ([^\s:]+):(\d+)/);
+  if (m) { knownHosts = m[1]; line = m[2]; }
+  if (!knownHosts) {
+    m = s.match(/Add correct host key in ([^\s]+) to get rid/i);
+    if (m) knownHosts = m[1];
+  }
+  if (!knownHosts) knownHosts = bkKnownHostsPath();
+  let suggestedHost = '';
+  m = s.match(/ssh-keygen -f '([^']+)' -R '([^']+)'/);
+  if (m) suggestedHost = m[2];
+  return { changed: true, fingerprint, knownHosts, line, suggestedHost };
+}
+
+/* known_hosts から指定ホストの古い登録を削除する。
+   非標準ポートの場合は [host]:port 形式のエントリも併せて消す。 */
+async function bkRemoveKnownHost(host, port) {
+  const h = String(host || '').trim();
+  if (!h) throw Object.assign(new Error('host required'), { status: 400 });
+  if (!/^[A-Za-z0-9._-]+$/.test(h)) throw Object.assign(new Error('不正なホスト名です'), { status: 400 });
+  if (h.length > 253) throw Object.assign(new Error('不正なホスト名です'), { status: 400 });
+  const kh = bkKnownHostsPath();
+  let exists = false;
+  try { exists = fs.statSync(kh).isFile(); } catch (e) { exists = false; }
+  if (!exists) return { ok: true, removed: false, knownHosts: kh };
+  const targets = [h];
+  const p = String(port || '22').trim() || '22';
+  if (p !== '22') targets.push('[' + h + ']:' + p);
+  let removed = false;
+  let lastOut = '';
+  for (const t of targets) {
+    try {
+      const r = await bkExec('ssh-keygen', ['-f', kh, '-R', t], {}, 15000);
+      lastOut += String((r.stdout || '') + (r.stderr || ''));
+      removed = true;
+    } catch (e) {
+      const msg = String((e.stdout || '') + (e.stderr || '') + (e.message || ''));
+      /* 未登録の場合 ssh-keygen は "not found" 系メッセージで非0終了する。
+         これは正常 (消すものが無い) として扱う。 */
+      if (/not found|does not exist|No such/i.test(msg)) { lastOut += msg; continue; }
+      throw new Error('known_hosts の削除に失敗しました: ' + msg.slice(0, 500));
+    }
+  }
+  return { ok: true, removed, knownHosts: kh, detail: lastOut.slice(0, 500) };
+}
+
+function bkSshHint(ssh, diag) {
+  const hints = [];
+  if (diag.passwordSet && !diag.sshpassAvailable) {
+    hints.push('パスワードが入力されていますが sshpass が無いためパスワード認証に使われていません (' + pkgInstallHint('sshpass') + ' が必要)。');
+  }
+  const k = diag.key || {};
+  if (k.specified) {
+    if (!k.exists) hints.push('鍵ファイル ' + k.path + ' がサーバー上に存在しません (サーバーから見える絶対パスを指定してください)。');
+    else if (!k.readable) hints.push('鍵ファイル ' + k.path + ' が読み取れません (パーミッションを確認)。');
+  } else if (!(diag.defaultKeys || []).length) {
+    hints.push('サーバー実行ユーザー(' + diag.runUser + ')の ' + diag.home + '/.ssh に秘密鍵が無く、鍵ファイルも未指定です。サーバー用の鍵を作って転送先に登録するか、鍵ファイルに絶対パスを指定してください。');
+  }
+  if (!hints.length) hints.push('転送先の authorized_keys・ユーザー名・パスワードを確認してください。');
+  return hints.join(' ');
+}
+
+function bkSshFull(ssh, extra) {
+  const full = bkSshPrefix(ssh).concat(bkSshArgs(ssh)).concat(extra || []);
+  return { cmd: full[0], args: full.slice(1) };
+}
+
+async function bkTestSsh(ssh) {
+  const host = String((ssh || {}).host || '').trim();
+  if (!host) return { ok: false, error: 'ssh host required' };
+  if (!bkHas('ssh')) return { ok: false, error: 'ssh not found' };
+  const diag = bkSshDiag(ssh);
+  if (diag.passwordSet && !diag.sshpassAvailable) {
+    return { ok: false, error: 'パスワード認証できません: sshpass が未導入のため無視されます。' + pkgInstallHint('sshpass') + ' で導入するか、鍵認証を使ってください。', diagnostics: diag , needSshpassInstall: true };
+  }
+  const dest = bkSshDest(ssh);
+  try {
+    const full = bkSshFull(ssh, [dest, 'echo', 'ok']);
+    const r = await bkExec(full.cmd, full.args, bkSshEnv(ssh), BK_SSH_TIMEOUT);
+    if ((r.stdout || '').trim().endsWith('ok')) return { ok: true, message: 'SSH接続OK', diagnostics: diag };
+    const log = ((r.stdout + r.stderr) || '').trim().slice(0, 2000);
+    const hk = bkParseHostKeyError(log);
+    if (hk.changed) {
+      return { ok: false, error: 'ssh connection failed: ' + log, diagnostics: diag,
+        hostKeyChanged: true, hostKey: { host, port: String((ssh || {}).port || '22'), fingerprint: hk.fingerprint, knownHosts: hk.knownHosts, line: hk.line } };
+    }
+    return { ok: false, error: 'ssh connection failed: ' + log, diagnostics: diag };
+  } catch (e) {
+    const log = String((e.stdout || '') + (e.stderr || '') + (e.message || '')).slice(0, 2000);
+    const hk = bkParseHostKeyError(log);
+    let err = 'ssh connection failed: ' + log;
+    if (hk.changed) {
+      err += ' [ヒント: 接続先のホスト鍵が変更されています。古い登録を削除して再接続してください'
+        + (hk.fingerprint ? ' (新しい鍵: ' + hk.fingerprint + ')' : '') + ']';
+      return { ok: false, error: err, diagnostics: diag,
+        hostKeyChanged: true, hostKey: { host, port: String((ssh || {}).port || '22'), fingerprint: hk.fingerprint, knownHosts: hk.knownHosts, line: hk.line } };
+    }
+    if (/Permission denied/i.test(log)) err += ' [ヒント: ' + bkSshHint(ssh, diag) + ']';
+    return { ok: false, error: err, diagnostics: diag };
+  }
+}
+
+async function bkCheckTarget(target, ssh, create) {
+  const tgt = String(target || '').trim();
+  if (!tgt) return { ok: false, error: 'target required' };
+  const useSsh = !!((ssh || {}).enabled && String((ssh || {}).host || '').trim());
+  if (useSsh) {
+    const remote = bkParseRemote(tgt);
+    if (!remote || !/^(\/|~)/.test(remote)) return { ok: false, error: 'remote target must be absolute path' };
+    if (!bkHas('ssh')) return { ok: false, error: 'ssh not found' };
+    const dest = bkSshDest(ssh);
+    const env = bkSshEnv(ssh);
+    const run = (args) => { const full = bkSshFull(ssh, [dest].concat(args)); return bkExec(full.cmd, full.args, env, BK_SSH_TIMEOUT); };
+    try {
+      let existed = true;
+      try { await run(['test', '-d', remote]); } catch (e) { existed = false; }
+      if (!existed && create !== false) {
+        try { await run(['mkdir', '-p', remote]); }
+        catch (e) {
+          const m = String((e.stdout || '') + (e.stderr || e.message || '')).slice(0, 2000);
+          const hk = bkParseHostKeyError(m);
+          if (hk.changed) return { ok: false, error: 'mkdir remote failed: ' + m,
+            hostKeyChanged: true, hostKey: { host: String((ssh || {}).host || '').trim(), port: String((ssh || {}).port || '22'), fingerprint: hk.fingerprint, knownHosts: hk.knownHosts, line: hk.line } };
+          return { ok: false, error: 'mkdir remote failed: ' + m };
+        }
+      }
+      try { await run(['test', '-d', remote]); }
+      catch (e) {
+        const m = String((e.stdout || '') + (e.stderr || '')).slice(0, 2000);
+        const hk = bkParseHostKeyError(m);
+        if (hk.changed) return { ok: false, error: 'remote target not found: ' + m,
+          hostKeyChanged: true, hostKey: { host: String((ssh || {}).host || '').trim(), port: String((ssh || {}).port || '22'), fingerprint: hk.fingerprint, knownHosts: hk.knownHosts, line: hk.line } };
+        return { ok: false, error: 'remote target not found: ' + m };
+      }
+      return { ok: true, created: !existed, message: existed ? 'フォルダOK（既存）' : 'フォルダを作成しました' };
+    } catch (e) {
+      const m = String(e.message || e).slice(0, 2000);
+      const hk = bkParseHostKeyError(m);
+      if (hk.changed) return { ok: false, error: m,
+        hostKeyChanged: true, hostKey: { host: String((ssh || {}).host || '').trim(), port: String((ssh || {}).port || '22'), fingerprint: hk.fingerprint, knownHosts: hk.knownHosts, line: hk.line } };
+      return { ok: false, error: m };
+    }
+  }
+  if (!path.isAbsolute(tgt)) return { ok: false, error: 'target must be absolute' };
+  const existed = (() => { try { return fs.statSync(tgt).isDirectory(); } catch (e) { return false; } })();
+  if (!existed && create !== false) {
+    try { fs.mkdirSync(tgt, { recursive: true }); }
+    catch (e) { return { ok: false, error: 'mkdir target failed: ' + e.message }; }
+  }
+  try {
+    if (!fs.statSync(tgt).isDirectory()) return { ok: false, error: 'target not found' };
+  } catch (e) { return { ok: false, error: 'target not found' }; }
+  try { fs.accessSync(tgt, fs.constants.W_OK | fs.constants.X_OK); }
+  catch (e) { return { ok: false, error: 'target not writable' }; }
+  return { ok: true, created: !existed, message: existed ? 'フォルダOK（既存）' : 'フォルダを作成しました' };
+}
+
+function bkBuildJobs(cfg) {
+  const ssh = cfg.ssh || {};
+  const useSsh = !!(ssh.enabled && String(ssh.host || '').trim());
+  const tgt = String(cfg.target || '').trim();
+  const sources = cfg.sources || [];
+  /* 各ソースはそのフォルダを起点とし、ターゲット直下に同名フォルダを作成して
+     以下を同期する。（例: ソース opt/1・opt/2 → ターゲット /backup/1・/backup/2） */
+  return sources.map(rel => {
+    const srcAbs = path.join(ROOT_DIR, rel) + '/';
+    const base = path.basename(rel);
+    let dest, sshCmd = null, envAdd = {};
+    if (useSsh) {
+      const parts = ['ssh', '-o', 'StrictHostKeyChecking=no'];
+      const port = String(ssh.port || '22').trim() || '22';
+      if (port !== '22') parts.push('-p', port);
+      const key = String(ssh.key || '').trim();
+      if (key) parts.push('-i', key);
+      sshCmd = parts.join(' ');
+      const user = String(ssh.user || '').trim();
+      const prefix = user ? (user + '@') : '';
+      const remoteBase = bkParseRemote(tgt).replace(/\/+$/, '');
+      const remoteDest = remoteBase + '/' + base;
+      dest = prefix + String(ssh.host).trim() + ':' + remoteDest;
+      const pw = String(ssh.password || '');
+      if (pw && bkHas('sshpass')) envAdd.SSHPASS = pw;
+    } else {
+      dest = path.join(tgt, base) + '/';
+    }
+    let argv = ['rsync'].concat(BK_FIXED_OPTS).concat(['--exclude=' + BK_EXCLUDE]);
+    if (cfg.mirror) argv.push('--delete');
+    if (sshCmd) argv = argv.concat(['-e', sshCmd]);
+    if (Object.keys(envAdd).length) argv = ['sshpass', '-e'].concat(argv);
+    argv = argv.concat([srcAbs, dest]);
+    return { rel, srcAbs, dest, argv, envAdd, useSsh };
+  });
+}
+
+function bkRunSpawn(argv, envAdd) {
+  return new Promise((resolve) => {
+    const cmd = argv[0];
+    const args = argv.slice(1);
+    let child;
+    try {
+      child = spawn(cmd, args, { env: Object.assign({}, process.env, envAdd || {}) });
+    } catch (e) {
+      resolve({ code: -1, log: 'spawn failed: ' + (e.message || e) });
+      return;
+    }
+    let out = '';
+    const push = (d) => { out += d.toString(); if (out.length > 60000) out = out.slice(-60000); };
+    child.stdout.on('data', push);
+    child.stderr.on('data', push);
+    const to = setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) {} }, 6 * 3600 * 1000);
+    child.on('error', (e) => { clearTimeout(to); resolve({ code: -1, log: out + '\nspawn error: ' + (e.message || e) }); });
+    child.on('close', (code) => { clearTimeout(to); resolve({ code: code == null ? -1 : code, log: out }); });
+  });
+}
+
+function bkFinish(ok, exitCode, log, started, detail) {
+  bkLastRun = { ok, exitCode, startedAt: started, finishedAt: Date.now() / 1000, logTail: String(log || '').slice(-8000), detail: detail || '' };
+  try {
+    const cfg = bkLoad();
+    cfg.lastRun = bkLastRun;
+    bkSave(cfg);
+  } catch (e) {}
+  return Object.assign({}, bkLastRun);
+}
+
+async function bkRunOnce(detail) {
+  if (bkRunning) return { ok: false, alreadyRunning: true };
+  bkRunning = true;
+  const started = Date.now() / 1000;
+  try {
+    if (!bkHas('rsync')) return bkFinish(false, -1, 'rsync not found (' + pkgInstallHint('rsync') + ' で導入してください)', started, detail);
+    const cfg = bkLoad();
+    const err = bkValidate(cfg, true);
+    if (err) return bkFinish(false, -1, 'invalid config: ' + err, started, detail);
+    const jobs = bkBuildJobs(cfg);
+    let allLog = '';
+    let fail = 0;
+    for (const job of jobs) {
+      if (!job.useSsh) {
+        try { fs.mkdirSync(job.dest, { recursive: true }); }
+        catch (e) { allLog += '\n[' + job.rel + '] mkdir failed: ' + e.message + '\n'; fail++; continue; }
+      } else {
+        const targetDir = cfg.target + '/' + path.basename(job.rel);
+        const chk = await bkCheckTarget(targetDir, cfg.ssh, true);
+        if (!chk.ok) { allLog += '\n[' + job.rel + '] target check failed: ' + chk.error + '\n'; fail++; continue; }
+      }
+      allLog += '\n$ ' + job.argv.join(' ') + '\n';
+      const r = await bkRunSpawn(job.argv, job.envAdd);
+      allLog += r.log + '\n';
+      allLog += '[' + job.rel + '] exit ' + r.code + '\n';
+      if (r.code !== 0) fail++;
+    }
+    return bkFinish(fail === 0, fail === 0 ? 0 : 1, allLog, started, detail);
+  } catch (e) {
+    /* 予期せぬ例外も握りつぶさず、失敗として記録＋ログに残す。
+       （従来は .catch(()=>{}) で消え、lastRun が更新されず原因不明になっていた） */
+    try { console.error('Backup run failed: ' + ((e && e.stack) || e)); } catch (_) {}
+    return bkFinish(false, -1, 'exception: ' + String((e && e.message) || e).slice(0, 2000), started, detail);
+  } finally {
+    bkRunning = false;
+  }
+}
+
+function bkRunAsync(detail) {
+  if (bkRunning) return { ok: false, alreadyRunning: true };
+  setImmediate(() => { bkRunOnce(detail || 'manual').catch(() => {}); });
+  return { ok: true, started: true };
+}
+
+function bkStatus() {
+  const cfg = bkLoad();
+  return {
+    rsyncAvailable: bkHas('rsync'),
+    running: bkRunning,
+    watching: !!bkWatchTimer,
+    watch: cfg.watch,
+    sources: cfg.sources,
+    target: cfg.target,
+    lastRun: bkLastRun || cfg.lastRun || null
+  };
+}
+
+function bkCurrentWatch() {
+  try { return bkNormWatch(bkLoad().watch); }
+  catch (e) { return bkNormWatch(null); }
+}
+
+function bkTimeMatches(hm, wday, times, days) {
+  return days.indexOf(wday) >= 0 && times.indexOf(hm) >= 0;
+}
+
+function bkNowHM() {
+  const n = new Date();
+  const hm = ('0' + n.getHours()).slice(-2) + ':' + ('0' + n.getMinutes()).slice(-2);
+  return { hm, wday: n.getDay(), key: n.getFullYear() + '-' + (n.getMonth() + 1) + '-' + n.getDate() + ' ' + hm };
+}
+
+function bkTimeTick() {
+  if (bkRunning) return;
+  let w2;
+  try { w2 = bkCurrentWatch(); } catch (e) { return; }
+  if (!w2.enabled || w2.mode !== 'time') return;
+  const now = bkNowHM();
+  if (!bkTimeMatches(now.hm, now.wday, w2.times, w2.days)) return;
+  if (bkLastFiredMinute === now.key) return;
+  bkLastFiredMinute = now.key;
+  console.log('Backup watch-time matched ' + now.key + ' -> starting backup');
+  bkRunOnce('watch-time').catch(() => {});
+}
+
+function bkSetWatch(enabled) {
+  if (bkWatchTimer) { clearInterval(bkWatchTimer); bkWatchTimer = null; }
+  if (enabled) {
+    const w = bkCurrentWatch();
+    if (w.mode === 'time') {
+      /* bkLastFiredMinute はここでリセットしない。保存し直し直後の同一分による
+         二重実行を防ぐため（キーに日付+時刻を含むので日またぎの誤抑止は起きない）。 */
+      console.log('Backup watch-time started: times=' + w.times.join(',') + ' days=' + w.days.join(','));
+      bkWatchTimer = setInterval(bkTimeTick, BK_TIME_POLL_SEC * 1000);
+      /* 保存・起動直後に即時判定する。対象分内に保存（例: 12:29:07に12:29を保存）や
+         対象分内の再起動でも、30秒後の初回ポーリングを待たずその場で実行される。
+         従来は初回ポーリングが対象分を外すと黙って翌日送りになっていた。 */
+      bkTimeTick();
+    } else {
+      const sec = BK_INTERVALS.includes(w.intervalSec) ? w.intervalSec : BK_DEFAULT_INTERVAL;
+      bkWatchTimer = setInterval(() => { if (!bkRunning) bkRunOnce('watch').catch(() => {}); }, sec * 1000);
+    }
+  }
+  return { ok: true, watching: !!bkWatchTimer };
+}
+
+function bkEnsureWatch() {
+  try { if (bkLoad().watch.enabled) bkSetWatch(true); } catch (e) {}
+}
+
+function bkSshFromBody(body) {
+  const saved = bkLoad().ssh || {};
+  const ssh = Object.assign({}, saved);
+  if (body && typeof body.ssh === 'object' && body.ssh) {
+    for (const k of ['enabled', 'host', 'user', 'port', 'key', 'password']) {
+      if (k in body.ssh) {
+        const v = body.ssh[k];
+        ssh[k] = (k === 'enabled') ? !!v : (v == null ? '' : String(v));
+      }
+    }
+    if (body.ssh.password === undefined || body.ssh.password === '' || body.ssh.password === '****') {
+      ssh.password = saved.password || '';
+    }
+  }
+  return ssh;
+}
+
+app.get('/api/backup/config', (req, res) => {
+  try {
+    const cfg = bkLoad();
+    const ssh = Object.assign({}, cfg.ssh, { password: cfg.ssh.password ? '****' : '' });
+    res.json({ success: true, sources: cfg.sources, target: cfg.target, mirror: !!cfg.mirror, ssh, watch: cfg.watch,
+      fixedOptions: BK_FIXED_OPTS, exclude: BK_EXCLUDE, intervals: BK_INTERVALS,
+      rsyncAvailable: bkHas('rsync'), watching: !!bkWatchTimer, lastRun: bkLastRun || cfg.lastRun || null });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/backup/config', (req, res) => {
+  try {
+    const body = req.body || {};
+    const cfg = bkLoad();
+    if ('sources' in body) cfg.sources = bkNormSources(body.sources);
+    if ('target' in body && typeof body.target === 'string') cfg.target = body.target.trim();
+    if ('mirror' in body) cfg.mirror = !!body.mirror;
+    if (body.ssh && typeof body.ssh === 'object') cfg.ssh = bkSshFromBody(body);
+    if (body.watch && typeof body.watch === 'object') {
+      const merged = Object.assign({}, cfg.watch);
+      if ('enabled' in body.watch) merged.enabled = !!body.watch.enabled;
+      if ('mode' in body.watch) merged.mode = body.watch.mode;
+      if ('intervalSec' in body.watch) merged.intervalSec = body.watch.intervalSec;
+      if ('times' in body.watch) merged.times = body.watch.times;
+      if ('days' in body.watch) merged.days = body.watch.days;
+      /* スケジュール (mode/intervalSec/times/days) が更新されたら自動で監視ONにする。
+         「時刻を指定して保存したのに実行されない」事故を防ぐため。
+         明示的な停止は /api/backup/watch (enabled:false) で行う。 */
+      if ('mode' in body.watch || 'intervalSec' in body.watch || 'times' in body.watch || 'days' in body.watch) {
+        merged.enabled = true;
+      }
+      cfg.watch = bkNormWatch(merged);
+    }
+    const err = bkValidate(cfg, false);
+    if (err) return sendErr(res, err);
+    bkSave(cfg);
+    bkSetWatch(!!cfg.watch.enabled);
+    res.json({ success: true, watching: !!cfg.watch.enabled });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/backup/sources/add', (req, res) => {
+  try {
+    const rel = String((req.body || {}).path || '').trim().replace(/^\/+|\/+$/g, '');
+    if (!rel) return sendErr(res, 'フォルダを指定してください');
+    const err = bkCheckSourceDir(rel);
+    if (err) return sendErr(res, err);
+    const cfg = bkLoad();
+    const next = bkNormSources((cfg.sources || []).concat([rel]));
+    cfg.sources = next;
+    bkSave(cfg);
+    res.json({ success: true, sources: cfg.sources });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/backup/sources/remove', (req, res) => {
+  try {
+    const rel = String((req.body || {}).path || '').trim().replace(/^\/+|\/+$/g, '');
+    const cfg = bkLoad();
+    cfg.sources = (cfg.sources || []).filter(s => s !== rel);
+    bkSave(cfg);
+    res.json({ success: true, sources: cfg.sources });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/backup/run', (req, res) => {
+  try {
+    const r = bkRunAsync('manual');
+    if (r.alreadyRunning) return sendErr(res, 'バックアップがすでに実行中です', 409);
+    res.json({ success: true, started: true });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.get('/api/backup/status', (req, res) => {
+  try {
+    const st = bkStatus();
+    res.json(Object.assign({ success: true }, st));
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/backup/watch', (req, res) => {
+  try {
+    const enabled = !!((req.body || {}).enabled);
+    const cfg = bkLoad();
+    cfg.watch.enabled = enabled;
+    bkSave(cfg);
+    const r = bkSetWatch(enabled);
+    res.json({ success: true, watching: r.watching });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/backup/ssh-test', async (req, res) => {
+  try {
+    const ssh = bkSshFromBody(req.body || {});
+    const r = await bkTestSsh(ssh);
+    if (r.ok) res.json({ success: true, message: r.message, diagnostics: r.diagnostics });
+    else res.json({ success: false, error: r.error, diagnostics: r.diagnostics, needSshpassInstall: !!r.needSshpassInstall,
+      hostKeyChanged: !!r.hostKeyChanged, hostKey: r.hostKey || null });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+/* known_hosts に残った古いホスト鍵を削除する。
+   接続先の作り直し等で鍵が変わった場合、接続確認で hostKeyChanged が返る。
+   フロントでユーザー確認が取れた場合のみここを呼び、次の接続確認で新鍵が自動登録される。 */
+app.post('/api/backup/ssh-knownhost/reset', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const src = (body.ssh && typeof body.ssh === 'object') ? body.ssh : body;
+    let host = String(src.host || '').trim();
+    let port = String(src.port || '22').trim() || '22';
+    if (!host) {
+      /* フォーム値が送られていない場合は保存済み設定を使う */
+      try { const cfg = bkLoad(); host = String((cfg.ssh || {}).host || '').trim() || host; port = String((cfg.ssh || {}).port || '22').trim() || port; } catch (e) {}
+    }
+    const r = await bkRemoveKnownHost(host, port);
+    res.json({ success: true, message: 'ホスト鍵の古い登録を削除しました。再度「接続確認」してください。', knownHosts: r.knownHosts, removed: r.removed });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/backup/sshpass/install', async (req, res) => {
+  try {
+    if (bkHas('sshpass')) return res.json({ success: true, message: 'sshpass はすでにインストールされています', alreadyInstalled: true });
+    if (bkSshpassInstalling) return sendErr(res, 'インストールがすでに進行中です', 409);
+    bkSshpassInstalling = true;
+    try {
+      await pkgInstall(['sshpass']);
+      if (!bkHas('sshpass')) return sendErr(res, 'インストールを実行しましたが sshpass が見つかりません');
+      res.json({ success: true, message: 'sshpass をインストールしました' });
+    } finally {
+      bkSshpassInstalling = false;
+    }
+  } catch (e) {
+    sendErr(res, (e.stderr || e.stdout || e.message || String(e)).toString().slice(0, 500));
+  }
+});
+
+app.post('/api/backup/target-check', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const target = (typeof body.target === 'string') ? body.target : bkLoad().target;
+    const ssh = bkSshFromBody(body);
+    const r = await bkCheckTarget(target, ssh, true);
+    if (r.ok) res.json({ success: true, message: r.message, created: r.created });
+    else res.json({ success: false, error: r.error, hostKeyChanged: !!r.hostKeyChanged, hostKey: r.hostKey || null });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+/* ── rclone（クラウドへのバックアップ。rcloneGUI の機能を selfEx に統合） ──
+   コピー元（ローカルフォルダ）は複数指定でき、転送先は rclone の
+   「リモート名:パス」1箇所のみ。各ソースはフォルダ名を保って転送先直下へ
+   コピーする。（例: ソース Photos/2026 → 転送先 gdrive:backup/2026）
+   固定オプション: --stats 2s --stats-one-line -v（除外: .upload-tmp/）。
+   ミラーリングON時は sync を使い、ソースに無いファイルを転送先で削除する。
+   スケジュール（間隔 / 指定時刻+曜日）の扱いはバックアップパネルと同一。 */
+const RC_FILE = '/var/lib/selfex/rclone.json';
+const RC_DIR = '/var/lib/selfex/rclone';
+const RC_CONF_PATH = path.join(RC_DIR, 'rclone.conf');
+const RC_JOBS_DIR = path.join(RC_DIR, 'jobs');
+const RC_SHARE_CONF = '/opt/rclonegui/config/rclone.conf';
+const RC_FIXED_OPTS = ['--stats', '2s', '--stats-one-line', '-v'];
+const RC_EXCLUDE = '.upload-tmp/';
+const RC_INTERVALS = BK_INTERVALS;
+const RC_DEFAULT_INTERVAL = BK_DEFAULT_INTERVAL;
+const RC_TIME_POLL_SEC = BK_TIME_POLL_SEC;
+const RC_REMOTE_TYPES = ['drive', 'onedrive'];
+const RC_JOB_RETENTION_DAYS = 30;
+const RC_TIMEOUT_MS = 30000;
+const RC_AUTH_TIMEOUT_MS = 300000;
+let rcRunning = false;
+let rcLastRun = null;
+let rcWatchTimer = null;
+let rcLastFiredMinute = null;
+let rcVersionCache = null;
+const rcAuthSessions = new Map();
+
+function rcEnsureDirs() {
+  try { fs.mkdirSync(RC_JOBS_DIR, { recursive: true }); } catch (e) {}
+  try {
+    /* 既存の rcloneGUI を使っている環境では、その設定を一度だけ取り込む */
+    if (!fs.existsSync(RC_CONF_PATH) && fs.existsSync(RC_SHARE_CONF)) {
+      fs.copyFileSync(RC_SHARE_CONF, RC_CONF_PATH);
+      try { fs.chmodSync(RC_CONF_PATH, 0o600); } catch (e) {}
+      console.log('[rclone] rcloneGUI の設定を取り込みました: ' + RC_SHARE_CONF);
+    }
+  } catch (e) {}
+}
+
+function rcReadConf() {
+  try { return fs.existsSync(RC_CONF_PATH) ? fs.readFileSync(RC_CONF_PATH, 'utf8') : ''; } catch (e) { return ''; }
+}
+
+function rcWriteConf(content) {
+  rcEnsureDirs();
+  const tmp = RC_CONF_PATH + '.tmp';
+  fs.writeFileSync(tmp, String(content).trim() + '\n');
+  fs.renameSync(tmp, RC_CONF_PATH);
+  try { fs.chmodSync(RC_CONF_PATH, 0o600); } catch (e) {}
+}
+
+function rcValidRemoteName(name) {
+  return typeof name === 'string' && /^[a-zA-Z0-9_-]+$/.test(name);
+}
+
+function rcValidJobId(id) {
+  return typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id);
+}
+
+/* rclone.conf を [名前] / key = value 形式で読み取る（rcloneGUI と同一方式） */
+function rcParseRemotes() {
+  const content = rcReadConf();
+  if (!content.trim()) return [];
+  const remotes = [];
+  let current = null;
+  for (const line of content.split('\n')) {
+    const m = line.match(/^\[(.+)\]$/);
+    if (m) {
+      if (current) remotes.push(current);
+      current = { name: m[1], type: '', params: {} };
+    } else if (current && line.includes('=')) {
+      const eq = line.indexOf('=');
+      const key = line.substring(0, eq).trim();
+      const val = line.substring(eq + 1).trim();
+      current.params[key] = val;
+      if (key === 'type') current.type = val;
+    }
+  }
+  if (current) remotes.push(current);
+  return remotes;
+}
+
+function rcRcloneEnv() {
+  return Object.assign({}, process.env, { RCLONE_CONFIG: RC_CONF_PATH });
+}
+
+function rcRcloneSync(args, timeoutMs) {
+  rcEnsureDirs();
+  try {
+    const out = execFileSync('rclone', args, {
+      timeout: timeoutMs || RC_TIMEOUT_MS, encoding: 'utf8',
+      env: rcRcloneEnv(), maxBuffer: 4 * 1024 * 1024
+    });
+    return { ok: true, data: String(out || '').trim() };
+  } catch (e) {
+    const msg = String(e.stdout || '').trim() || String(e.message || e);
+    return { ok: false, error: msg.trim().slice(0, 2000) };
+  }
+}
+
+function rcVersionText() {
+  if (rcVersionCache !== null) return rcVersionCache;
+  if (!bkHas('rclone')) { rcVersionCache = ''; return rcVersionCache; }
+  const r = rcRcloneSync(['version'], 10000);
+  let v = '';
+  if (r.ok) { const m = String(r.data).split('\n')[0].match(/v?([0-9][^\s-]*)/); v = m ? m[1] : ''; }
+  rcVersionCache = v;
+  return v;
+}
+
+/* 転送先（リモート:パス）の正規化・検証 */
+function rcNormRemotePath(p) {
+  const t = String(p == null ? '' : p).trim().replace(/^\/+|\/+$/g, '');
+  if (/[\r\n\0]/.test(t)) return null;
+  const parts = t.split('/').filter(x => x && x !== '.');
+  if (parts.includes('..')) return null;
+  return parts.join('/');
+}
+
+function rcDestBase(cfg) {
+  const name = String((cfg || {}).remote || '').trim();
+  const p = rcNormRemotePath((cfg || {}).remotePath) || '';
+  return p ? (name + ':' + p) : (name + ':');
+}
+
+function rcCheckRemote(cfg) {
+  const name = String((cfg || {}).remote || '').trim();
+  if (!name) return 'remote required';
+  if (!rcValidRemoteName(name)) return 'remote name invalid';
+  if (!rcParseRemotes().some(r => r.name === name)) return 'remote not found: ' + name;
+  if (rcNormRemotePath((cfg || {}).remotePath) === null) return 'remote path invalid';
+  return null;
+}
+
+function rcDefaultConfig() {
+  return {
+    sources: [],
+    remote: '',
+    remotePath: '',
+    deleteExtra: false,
+    watch: { enabled: false, mode: 'interval', intervalSec: RC_DEFAULT_INTERVAL,
+      times: BK_DEFAULT_TIMES.slice(), days: BK_DEFAULT_DAYS.slice() },
+    lastRun: null
+  };
+}
+
+function rcLoad() {
+  const cfg = rcDefaultConfig();
+  try {
+    if (fs.existsSync(RC_FILE)) {
+      const saved = JSON.parse(fs.readFileSync(RC_FILE, 'utf8'));
+      if (saved && typeof saved === 'object') {
+        if (Array.isArray(saved.sources)) cfg.sources = bkNormSources(saved.sources);
+        if (typeof saved.remote === 'string') cfg.remote = saved.remote.trim();
+        if (typeof saved.remotePath === 'string') cfg.remotePath = rcNormRemotePath(saved.remotePath) || '';
+        if ('deleteExtra' in saved) cfg.deleteExtra = !!saved.deleteExtra;
+        if (saved.watch && typeof saved.watch === 'object') {
+          cfg.watch = bkNormWatch(Object.assign({}, cfg.watch, saved.watch));
+        }
+        if (saved.lastRun && typeof saved.lastRun === 'object') { cfg.lastRun = saved.lastRun; }
+      }
+    }
+  } catch (e) {}
+  return cfg;
+}
+
+function rcSave(cfg) {
+  try { fs.mkdirSync(path.dirname(RC_FILE), { recursive: true }); } catch (e) {}
+  const tmp = RC_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2));
+  fs.renameSync(tmp, RC_FILE);
+  try { fs.chmodSync(RC_FILE, 0o600); } catch (e) {}
+}
+
+/* 保存時は転送先未設定を許容。実行時は forRun=true で厳密に検証する */
+function rcValidate(cfg, forRun) {
+  for (const s of (cfg.sources || [])) {
+    const err = bkCheckSourceDir(s);
+    if (err) return err;
+  }
+  if (forRun && (!cfg.sources || !cfg.sources.length)) return 'source required';
+  const rerr = rcCheckRemote(cfg);
+  if (rerr) return rerr;
+  const w = bkNormWatch(cfg.watch || {});
+  if (!RC_INTERVALS.includes(w.intervalSec)) return 'bad interval';
+  if (w.mode === 'time') {
+    if (!w.times.length) return 'bad time';
+    for (const t of w.times) { if (!bkParseTime(t)) return 'bad time'; }
+    if (!w.days.length || w.days.some(d => !(d >= 0 && d <= 6))) return 'bad days';
+  }
+  return null;
+}
+
+/* 各ソースを起点に、転送先直下へ同名フォルダを作ってコピーするジョブを組む */
+function rcBuildJobs(cfg) {
+  const base = rcDestBase(cfg).replace(/\/+$/, '');
+  return (cfg.sources || []).map(rel => {
+    const srcAbs = path.join(ROOT_DIR, rel);
+    const dest = base.endsWith(':') ? (base + path.basename(rel)) : (base + '/' + path.basename(rel));
+    const mode = cfg.deleteExtra ? 'sync' : 'copy';
+    const args = [mode].concat(RC_FIXED_OPTS).concat(['--exclude', RC_EXCLUDE]).concat([srcAbs, dest]);
+    return { rel, srcAbs, dest, args, mode };
+  });
+}
+
+function rcSpawn(cmd, args, timeoutMs) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(cmd, args, { env: rcRcloneEnv() });
+    } catch (e) {
+      resolve({ code: -1, log: 'spawn failed: ' + (e.message || e) });
+      return;
+    }
+    let out = '';
+    const push = (d) => { out += d.toString(); if (out.length > 80000) out = out.slice(-80000); };
+    child.stdout.on('data', push);
+    child.stderr.on('data', push);
+    const to = setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) {} }, timeoutMs || 6 * 3600 * 1000);
+    child.on('error', (e) => { clearTimeout(to); resolve({ code: -1, log: out + '\nspawn error: ' + (e.message || e) }); });
+    child.on('close', (code) => { clearTimeout(to); resolve({ code: code == null ? -1 : code, log: out }); });
+  });
+}
+
+/* ── ジョブ履歴（rcloneGUI と同じく JSON ファイルで保持） ── */
+function rcJobPath(id) { return path.join(RC_JOBS_DIR, id + '.json'); }
+
+function rcCleanupJobs() {
+  try {
+    const files = fs.readdirSync(RC_JOBS_DIR).filter(f => f.endsWith('.json'));
+    const cutoff = Date.now() - RC_JOB_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+    for (const f of files) {
+      try {
+        const job = JSON.parse(fs.readFileSync(path.join(RC_JOBS_DIR, f), 'utf8'));
+        const created = new Date(job.createdAt || 0).getTime();
+        if (created < cutoff) fs.unlinkSync(path.join(RC_JOBS_DIR, f));
+      } catch (e) {}
+    }
+  } catch (e) {}
+}
+
+function rcListJobs() {
+  rcEnsureDirs();
+  rcCleanupJobs();
+  try {
+    return fs.readdirSync(RC_JOBS_DIR).filter(f => f.endsWith('.json')).map(f => {
+      try { return JSON.parse(fs.readFileSync(path.join(RC_JOBS_DIR, f), 'utf8')); } catch (e) { return null; }
+    }).filter(Boolean).sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  } catch (e) { return []; }
+}
+
+function rcFinish(ok, exitCode, log, started, detail) {
+  rcLastRun = { ok, exitCode, startedAt: started, finishedAt: Date.now() / 1000, logTail: String(log || '').slice(-8000), detail: detail || '' };
+  try {
+    const cfg = rcLoad();
+    cfg.lastRun = rcLastRun;
+    rcSave(cfg);
+  } catch (e) {}
+  return Object.assign({}, rcLastRun);
+}
+
+async function rcRunOnce(detail) {
+  if (rcRunning) return { ok: false, alreadyRunning: true };
+  rcRunning = true;
+  const started = Date.now() / 1000;
+  try {
+    if (!bkHas('rclone')) return rcFinish(false, -1, 'rclone not found (' + pkgInstallHint('rclone') + ' で導入してください)', started, detail);
+    rcEnsureDirs();
+    const cfg = rcLoad();
+    const err = rcValidate(cfg, true);
+    if (err) return rcFinish(false, -1, 'invalid config: ' + err, started, detail);
+    const jobs = rcBuildJobs(cfg);
+    let allLog = '';
+    let fail = 0;
+    for (const job of jobs) {
+      const jobId = 'job_' + Date.now() + '_' + Math.floor(Math.random() * 9000 + 1000);
+      const rec = {
+        id: jobId, name: '/' + job.rel + ' → ' + job.dest, source: '/' + job.rel, dest: job.dest,
+        mode: job.mode, deleteExtra: job.mode === 'sync', status: 'running', log: '',
+        detail: detail || 'manual', createdAt: new Date().toISOString()
+      };
+      try { fs.writeFileSync(rcJobPath(jobId), JSON.stringify(rec, null, 2)); } catch (e) {}
+      allLog += '$ rclone ' + job.args.join(' ') + '\n';
+      const r = await rcSpawn('rclone', job.args);
+      allLog += r.log + '\n';
+      rec.status = r.code === 0 ? 'completed' : 'failed';
+      rec.completedAt = new Date().toISOString();
+      rec.exitCode = r.code;
+      rec.log = String(r.log || '').slice(-20000);
+      try { fs.writeFileSync(rcJobPath(jobId), JSON.stringify(rec, null, 2)); } catch (e) {}
+      if (r.code !== 0) fail++;
+    }
+    return rcFinish(fail === 0, fail === 0 ? 0 : 1, allLog || '(no output)', started, detail);
+  } finally {
+    rcRunning = false;
+  }
+}
+
+function rcRunAsync(detail) {
+  if (rcRunning) return { ok: false, alreadyRunning: true };
+  setImmediate(() => { rcRunOnce(detail || 'manual').catch(() => {}); });
+  return { ok: true, started: true };
+}
+
+function rcStatus() {
+  const cfg = rcLoad();
+  return {
+    rcloneAvailable: bkHas('rclone'),
+    rcloneVersion: rcVersionText(),
+    running: rcRunning,
+    watching: !!rcWatchTimer,
+    watch: cfg.watch,
+    sources: cfg.sources,
+    remote: cfg.remote,
+    remotePath: cfg.remotePath,
+    deleteExtra: !!cfg.deleteExtra,
+    dest: cfg.remote ? rcDestBase(cfg) : '',
+    remotes: rcParseRemotes().map(r => ({ name: r.name, type: r.type })),
+    fixedOptions: RC_FIXED_OPTS,
+    exclude: RC_EXCLUDE,
+    intervals: RC_INTERVALS,
+    lastRun: rcLastRun || cfg.lastRun || null
+  };
+}
+
+function rcCurrentWatch() {
+  try { return bkNormWatch(rcLoad().watch); } catch (e) { return bkNormWatch(null); }
+}
+
+function rcTimeTick() {
+  if (rcRunning) return;
+  let w;
+  try { w = rcCurrentWatch(); } catch (e) { return; }
+  if (!w.enabled || w.mode !== 'time') return;
+  const now = bkNowHM();
+  if (!bkTimeMatches(now.hm, now.wday, w.times, w.days)) return;
+  if (rcLastFiredMinute === now.key) return;
+  rcLastFiredMinute = now.key;
+  console.log('rclone watch-time matched ' + now.key + ' -> starting transfer');
+  rcRunOnce('watch-time').catch(() => {});
+}
+
+function rcSetWatch(enabled) {
+  if (rcWatchTimer) { clearInterval(rcWatchTimer); rcWatchTimer = null; }
+  if (enabled) {
+    const w = rcCurrentWatch();
+    if (w.mode === 'time') {
+      console.log('rclone watch-time started: times=' + w.times.join(',') + ' days=' + w.days.join(','));
+      rcWatchTimer = setInterval(rcTimeTick, RC_TIME_POLL_SEC * 1000);
+      rcTimeTick();
+    } else {
+      const sec = RC_INTERVALS.includes(w.intervalSec) ? w.intervalSec : RC_DEFAULT_INTERVAL;
+      rcWatchTimer = setInterval(() => { if (!rcRunning) rcRunOnce('watch').catch(() => {}); }, sec * 1000);
+    }
+  }
+  return { ok: true, watching: !!rcWatchTimer };
+}
+
+function rcEnsureWatch() {
+  try { if (rcLoad().watch.enabled) rcSetWatch(true); } catch (e) {}
+}
+
+/* ── OAuth 認証（rclone authorize。rcloneGUI と同一のトンネル方式） ── */
+const rcAuthProcs = new Set();
+function rcFetchDriveId(accessToken) {
+  return new Promise((resolve) => {
+    try {
+      const https = require('https');
+      const req = https.get('https://graph.microsoft.com/v1.0/me/drive', {
+        headers: { Authorization: 'Bearer ' + accessToken }, timeout: 10000
+      }, r => {
+        if (r.statusCode !== 200) { r.resume(); return resolve(null); }
+        let body = '';
+        r.on('data', d => { body += d; });
+        r.on('end', () => {
+          try {
+            const info = JSON.parse(body);
+            resolve(typeof info.id === 'string' ? info.id : null);
+          } catch (e) { resolve(null); }
+        });
+      });
+      req.on('error', () => resolve(null));
+      req.on('timeout', () => { req.destroy(); resolve(null); });
+    } catch (e) { resolve(null); }
+  });
+}
+
+/* 取得したトークンを rclone.conf のセクションとして書き込む */
+function rcWriteTokenToConfig(remoteName, type, token) {
+  const tokenStr = typeof token === 'string' ? token : JSON.stringify(token);
+  let content = rcReadConf();
+  const sectionRe = new RegExp('\\n?\\[' + remoteName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\][^\\[]*', 'g');
+  if (sectionRe.test(content)) {
+    content = content.replace(sectionRe, '').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  let section = '\n[' + remoteName + ']\ntype = ' + type;
+  if (type === 'drive') {
+    section += '\nscope = drive';
+  } else if (type === 'onedrive') {
+    section += '\ndrive_type = personal';
+    /* drive_id は非同期で取得して追記する（トークンをシェルに渡さない） */
+    try {
+      const tokenObj = typeof token === 'string' ? JSON.parse(token) : token;
+      const accessToken = tokenObj && typeof tokenObj.access_token === 'string' ? tokenObj.access_token : null;
+      if (accessToken && /^[A-Za-z0-9\-._~+/=]+$/.test(accessToken)) {
+        rcFetchDriveId(accessToken).then(driveId => {
+          if (!driveId || !/^[A-Za-z0-9!._-]+$/.test(driveId)) return;
+          try {
+            let cur = rcReadConf();
+            const re = new RegExp('(\\[' + remoteName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\][^\\[]*?)(\\ntoken = )');
+            if (re.test(cur) && !cur.includes('drive_id = ' + driveId)) {
+              cur = cur.replace(re, '$1\ndrive_id = ' + driveId + '$2');
+              fs.writeFileSync(RC_CONF_PATH, cur);
+            }
+          } catch (e) {}
+        });
+      }
+    } catch (e) {}
+  }
+  section += '\ntoken = ' + tokenStr;
+  const sep = content.trim() ? '\n' : '';
+  rcWriteConf(content.trim() + sep + section);
+}
+
+function rcSh(cmd, args, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: timeoutMs || 10000, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout; err.stderr = stderr;
+        return resolve({ ok: false, error: String((stderr || '') + (err.message || '')).trim() });
+      }
+      resolve({ ok: true, data: String(stdout || '').trim() });
+    });
+  });
+}
+
+/* rclone authorize のリダイレクトは 127.0.0.1:53682 に来るため、
+   ブラウザから SSH トンネルを張れるよう root のパスワード認証を一時的に有効化する */
+async function rcSetupSsh() {
+  const pw = 'selfex' + Math.floor(Math.random() * 900000 + 100000);
+  await rcSh('bash', ['-c', 'echo "root:' + pw + '" | chpasswd'], 10000);
+  const conf = '/etc/ssh/sshd_config.d/60-cloudimg-settings.conf';
+  await rcSh('bash', ['-c', "if [ -f " + conf + " ]; then sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' " + conf + "; grep -q '^KbdInteractiveAuthentication yes$' " + conf + " || echo 'KbdInteractiveAuthentication yes' >> " + conf + "; grep -q '^PermitRootLogin yes$' " + conf + " || echo 'PermitRootLogin yes' >> " + conf + "; fi"], 8000);
+  await rcSh('bash', ['-c', 'systemctl restart sshd 2>/dev/null || systemctl restart ssh'], 15000);
+  const h = await rcSh('bash', ['-c', "hostname -I | awk '{print $1}'"], 5000);
+  return { success: true, password: pw, hostname: (h.ok && h.data) ? h.data : '' };
+}
+
+async function rcTeardownSsh() {
+  const conf = '/etc/ssh/sshd_config.d/60-cloudimg-settings.conf';
+  await rcSh('bash', ['-c', 'passwd -d root 2>/dev/null; true'], 5000);
+  await rcSh('bash', ['-c', "if [ -f " + conf + " ]; then sed -i 's/^PasswordAuthentication yes/PasswordAuthentication no/' " + conf + "; sed -i '/^KbdInteractiveAuthentication yes$/d' " + conf + "; fi"], 8000);
+  await rcSh('bash', ['-c', 'systemctl restart sshd 2>/dev/null || systemctl restart ssh'], 15000);
+  return { success: true };
+}
+
+/* ── rclone 設定 API ── */
+app.get('/api/rclone/config', (req, res) => {
+  try {
+    res.json(Object.assign({ success: true }, rcStatus()));
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/rclone/config', (req, res) => {
+  try {
+    const body = req.body || {};
+    const cfg = rcLoad();
+    if ('sources' in body) cfg.sources = bkNormSources(body.sources);
+    if ('remote' in body && typeof body.remote === 'string') cfg.remote = body.remote.trim();
+    if ('remotePath' in body) {
+      const p = rcNormRemotePath(body.remotePath);
+      if (p === null) return sendErr(res, '転送先パスが不正です');
+      cfg.remotePath = p;
+    }
+    if ('deleteExtra' in body) cfg.deleteExtra = !!body.deleteExtra;
+    if (body.watch && typeof body.watch === 'object') {
+      const merged = Object.assign({}, cfg.watch);
+      if ('enabled' in body.watch) merged.enabled = !!body.watch.enabled;
+      if ('mode' in body.watch) merged.mode = body.watch.mode;
+      if ('intervalSec' in body.watch) merged.intervalSec = body.watch.intervalSec;
+      if ('times' in body.watch) merged.times = body.watch.times;
+      if ('days' in body.watch) merged.days = body.watch.days;
+      /* バックアップパネルと同じ挙動: スケジュールが更新されたら自動で監視ON */
+      if ('mode' in body.watch || 'intervalSec' in body.watch || 'times' in body.watch || 'days' in body.watch) {
+        merged.enabled = true;
+      }
+      cfg.watch = bkNormWatch(merged);
+    }
+    const err = rcValidate(cfg, false);
+    if (err) return sendErr(res, err);
+    rcSave(cfg);
+    rcSetWatch(!!cfg.watch.enabled);
+    res.json({ success: true, watching: !!cfg.watch.enabled });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/rclone/sources/add', (req, res) => {
+  try {
+    const rel = String((req.body || {}).path || '').trim().replace(/^\/+|\/+$/g, '');
+    if (!rel) return sendErr(res, 'フォルダを指定してください');
+    const err = bkCheckSourceDir(rel);
+    if (err) return sendErr(res, err);
+    const cfg = rcLoad();
+    cfg.sources = bkNormSources((cfg.sources || []).concat([rel]));
+    rcSave(cfg);
+    res.json({ success: true, sources: cfg.sources });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/rclone/sources/remove', (req, res) => {
+  try {
+    const rel = String((req.body || {}).path || '').trim().replace(/^\/+|\/+$/g, '');
+    const cfg = rcLoad();
+    cfg.sources = (cfg.sources || []).filter(s => s !== rel);
+    rcSave(cfg);
+    res.json({ success: true, sources: cfg.sources });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/rclone/run', (req, res) => {
+  try {
+    const r = rcRunAsync('manual');
+    if (r.alreadyRunning) return sendErr(res, 'rclone 転送がすでに実行中です', 409);
+    res.json({ success: true, started: true });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.get('/api/rclone/status', (req, res) => {
+  try {
+    res.json(Object.assign({ success: true }, rcStatus()));
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/rclone/watch', (req, res) => {
+  try {
+    const enabled = !!((req.body || {}).enabled);
+    const cfg = rcLoad();
+    cfg.watch.enabled = enabled;
+    rcSave(cfg);
+    const r = rcSetWatch(enabled);
+    res.json({ success: true, watching: r.watching });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+/* ── リモート（クラウドアカウント）API ── */
+app.get('/api/rclone/remotes', (req, res) => {
+  try {
+    res.json({ success: true, remotes: rcParseRemotes().map(r => ({ name: r.name, type: r.type })) });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/rclone/remotes', (req, res) => {
+  try {
+    const body = req.body || {};
+    const name = String(body.name || '').trim();
+    const type = String(body.type || '').trim();
+    if (!name || !type) return sendErr(res, '名前とタイプは必須です');
+    if (!rcValidRemoteName(name)) return sendErr(res, '名前は英数字、ハイフン、アンダースコアのみ使用できます');
+    if (RC_REMOTE_TYPES.indexOf(type) < 0) return sendErr(res, 'サポートされていないタイプです');
+    if (rcParseRemotes().some(r => r.name === name)) return sendErr(res, '「' + name + '」は既に存在します');
+    const cur = rcReadConf();
+    rcWriteConf((cur.trim() ? cur.trim() + '\n' : '') + '[' + name + ']\ntype = ' + type);
+    res.json({ success: true, name, type });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.delete('/api/rclone/remotes/:name', (req, res) => {
+  try {
+    const name = req.params.name;
+    if (!rcValidRemoteName(name)) return sendErr(res, '名前が不正です');
+    let content = rcReadConf();
+    const re = new RegExp('\\n?\\[' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\][^\\[]*', 'g');
+    if (!re.test(content)) return sendErr(res, '「' + name + '」が見つかりません', 404);
+    content = content.replace(re, '').replace(/\n{3,}/g, '\n\n').trim();
+    rcWriteConf(content);
+    /* 削除したリモートを転送先にしていた場合は設定もクリアする */
+    const cfg = rcLoad();
+    if (cfg.remote === name) { cfg.remote = ''; rcSave(cfg); }
+    res.json({ success: true });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/rclone/remotes/:name/test', (req, res) => {
+  try {
+    const name = req.params.name;
+    if (!rcValidRemoteName(name)) return sendErr(res, '名前が不正です');
+    const result = rcRcloneSync(['lsf', name + ':', '--max-depth', '1', '--dirs-only']);
+    if (result.ok) {
+      const folders = result.data ? result.data.split('\n').filter(Boolean).map(l => l.replace(/\/$/, '')) : [];
+      res.json({ success: true, folders });
+    } else {
+      res.json({ success: false, error: result.error });
+    }
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/rclone/target-check', (req, res) => {
+  try {
+    if (!bkHas('rclone')) return res.json({ success: false, error: 'rclone が見つかりません (' + pkgInstallHint('rclone') + ')' });
+    const body = req.body || {};
+    const cfg = rcLoad();
+    const name = (typeof body.remote === 'string' && body.remote.trim()) ? body.remote.trim() : cfg.remote;
+    const rp = rcNormRemotePath(('remotePath' in body) ? body.remotePath : cfg.remotePath);
+    if (!name) return res.json({ success: false, error: '転送先のリモートを選択してください' });
+    if (!rcValidRemoteName(name)) return res.json({ success: false, error: 'リモート名が不正です' });
+    if (!rcParseRemotes().some(r => r.name === name)) return res.json({ success: false, error: 'リモートが見つかりません: ' + name });
+    if (rp === null) return res.json({ success: false, error: '転送先パスが不正です' });
+    const dest = rp ? (name + ':' + rp) : (name + ':');
+    const mk = rcRcloneSync(['mkdir', dest]);
+    if (!mk.ok) return res.json({ success: false, error: '転送先を確認できません: ' + mk.error });
+    const ls = rcRcloneSync(['lsf', dest, '--max-depth', '1', '--dirs-only']);
+    if (!ls.ok) return res.json({ success: false, error: '転送先を確認できません: ' + ls.error });
+    res.json({ success: true, message: '転送先OK: ' + dest, dest });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+/* ── OAuth 認証 API（rclone authorize。rcloneGUI と同一フロー） ── */
+app.post('/api/rclone/auth/start', (req, res) => {
+  try {
+    const body = req.body || {};
+    const type = String(body.type || '').trim();
+    const remoteName = String(body.remoteName || '').trim();
+    if (RC_REMOTE_TYPES.indexOf(type) < 0) return sendErr(res, 'サポートされていないタイプです');
+    if (remoteName && !rcValidRemoteName(remoteName)) return sendErr(res, 'リモート名が不正です');
+    if (!bkHas('rclone')) return sendErr(res, 'rclone が見つかりません (' + pkgInstallHint('rclone') + ')');
+
+    /* 前回の rclone authorize が残っていれば片付ける。
+       自分で起動した分は確実に、取りこぼしは先頭が rclone のものだけに絞って掃除する
+       （広いパターンだと無関係なプロセスまで巻き込むため） */
+    for (const p of rcAuthProcs) { try { p.kill('SIGKILL'); } catch (e) {} }
+    rcAuthProcs.clear();
+    /* 取りこぼし対策の pkill は、直後に起動する authorize を巻き込まないよう同期で完了させる */
+    try { execFileSync('pkill', ['-9', '-f', '^[/a-zA-Z0-9._-]*rclone authorize'], { stdio: 'ignore', timeout: 5000 }); } catch (e) {}
+
+    const sessionId = 'auth_' + Date.now();
+    const proc = spawn('rclone', ['authorize', type, '--auth-no-open-browser'], {
+      env: rcRcloneEnv(), stdio: ['pipe', 'pipe', 'pipe']
+    });
+    rcAuthProcs.add(proc);
+    let authUrl = '';
+    let stdoutBuf = '';
+    const session = { proc, type, remoteName, token: null, done: false, authUrl: '', success: false };
+
+    proc.stderr.on('data', d => {
+      const text = d.toString();
+      const m = text.match(/(https?:\/\/[^\s"']+\/auth\?state=[^\s"']+)/);
+      if (m && !authUrl) authUrl = m[1].replace(/["']$/, '');
+    });
+    proc.stdout.on('data', d => { stdoutBuf += d.toString(); });
+    proc.on('close', (code) => {
+      const raw = stdoutBuf.trim();
+      rcAuthProcs.delete(proc);
+      console.log('[rclone auth ' + sessionId + '] authorize closed code=' + code);
+      /* rclone authorize は "Paste the following..." の後に JSON を出力する */
+      const jsonMatch = raw.match(/(\{[\s\S]*\})/);
+      if (jsonMatch) {
+        try { session.token = JSON.parse(jsonMatch[1]); } catch (e) {}
+      }
+      session.done = true;
+    });
+
+    rcAuthSessions.set(sessionId, session);
+
+    const check = setInterval(() => {
+      if (authUrl && !session.authUrl) session.authUrl = authUrl;
+      if (session.done && session.token && !session.success) {
+        clearInterval(check);
+        try {
+          rcWriteTokenToConfig(session.remoteName || ('remote_' + Date.now()), session.type, session.token);
+          session.success = true;
+        } catch (e) {
+          session.writeError = e.message;
+        }
+        /* ポーリング側が成功を確実に取得できるよう、少し保持してから破棄する */
+        setTimeout(() => rcAuthSessions.delete(sessionId), 60000);
+      }
+    }, 500);
+
+    setTimeout(() => {
+      clearInterval(check);
+      if (rcAuthSessions.has(sessionId)) {
+        try { session.proc.kill(); } catch (e) {}
+        rcAuthSessions.delete(sessionId);
+      }
+    }, RC_AUTH_TIMEOUT_MS);
+
+    res.json({ success: true, sessionId, authUrl: null });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.get('/api/rclone/auth/poll/:sessionId', (req, res) => {
+  try {
+    const session = rcAuthSessions.get(req.params.sessionId);
+    if (!session) return res.json({ success: true, done: true, authOk: false, error: 'セッションが見つかりません' });
+    if (session.success || (session.done && session.token)) {
+      return res.json({ success: true, done: true, authOk: true });
+    }
+    if (session.done && !session.token) {
+      return res.json({ success: true, done: true, authOk: false, error: session.writeError || 'トークン取得に失敗しました' });
+    }
+    res.json({ success: true, done: false, authOk: false, authUrl: session.authUrl || null });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+/* rcloneGUI と同じ一時SSH（OAuth リダイレクト用トンネル） */
+app.post('/api/rclone/ssh/setup', async (req, res) => {
+  try { res.json(await rcSetupSsh()); }
+  catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.post('/api/rclone/ssh/teardown', async (req, res) => {
+  try { res.json(await rcTeardownSsh()); }
+  catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+/* ── ジョブ履歴 API ── */
+app.get('/api/rclone/jobs', (req, res) => {
+  try {
+    res.json({ success: true, jobs: rcListJobs() });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+app.delete('/api/rclone/jobs/:id', (req, res) => {
+  try {
+    const id = req.params.id;
+    if (!rcValidJobId(id)) return sendErr(res, 'ジョブIDが不正です');
+    const f = rcJobPath(id);
+    if (!fs.existsSync(f)) return sendErr(res, 'ジョブが見つかりません', 404);
+    fs.unlinkSync(f);
+    res.json({ success: true });
+  } catch (e) { sendErr(res, e.message, e.status || 500); }
+});
+
+
+/* ── 起動時の自動復元（Web サーバ） ── */
+async function bootRestoreWeb() {
+  const saved = webReadSaved();
+  if (!saved.autostart || !saved.folder) return;
+  for (let i = 0; i < 6; i++) {
+    try {
+      await startWebServer(saved.folder);
+      console.log('Web server auto-started for folder: ' + saved.folder);
+      return;
+    } catch (e) {
+      console.error('Web server auto-start failed (try ' + (i + 1) + '/6): ' + (e.message || e));
+      await new Promise(r => setTimeout(r, 15000));
+    }
+  }
+  console.error('Web server auto-start gave up for folder: ' + saved.folder);
+}
+
+/* 起動時に前回の実行結果をメモリへ1回だけ復元する（bkLoad は副作用なしのためここで行う） */
+try { bkLastRun = bkLoad().lastRun || null; } catch (e) { bkLastRun = null; }
+/* rclone も同様に復元し、設定ディレクトリを用意する */
+try { rcLastRun = rcLoad().lastRun || null; } catch (e) { rcLastRun = null; }
+rcEnsureDirs();
+
+/* ── WebSocket ターミナル（servEX と同方式。サービス実行ユーザーで bash を起動） ── */
+const termServer = http.createServer(app);
+const termWss = new WebSocket.Server({ server: termServer, path: '/ws/terminal' });
+
+/* ターミナルセッション: id -> { term, buf, conns, cwd } */
+const termSessions = new Map();
+const TERM_BUF_MAX = 512 * 1024;
+const TERM_WELCOME = '\r\n\x1b[90m— selfEx terminal —\x1b[0m\r\n';
+
+/* node-pty 読み込み失敗時の対処ヒント。
+   Linux 版 node-pty は prebuild を同梱しないため node-gyp ビルドが必須。
+   npm v11+ は install scripts を既定ブロックするため、許可なしでは pty.node が
+   生成されず「Failed to load native module: pty.node」になる。 */
+function termPtyErrorHint(e) {
+  const msg = String((e && e.message) || e || '');
+  if (/Failed to load native module|pty\.node|Cannot find module/.test(msg)) {
+    return msg + '\n対処: cd ' + path.join(__dirname) +
+      ' && npm install-scripts approve node-pty && npm rebuild node-pty' +
+      '（ビルドツールが必要: Arch系は base-devel python / Debian系は build-essential python3）';
+  }
+  return msg;
+}
+
+function termSpawn(rec, dir) {
+  const nodePty = require('node-pty');
+  const old = rec.term;
+  const cols = old ? old.cols : 100;
+  const rows = old ? old.rows : 30;
+  if (old) {
+    old._respawn = true;
+    try { old.kill(); } catch (e) {}
+  }
+  const child = nodePty.spawn('bash', ['-l'], {
+    name: 'xterm-256color',
+    cols, rows,
+    cwd: dir || ROOT_DIR,
+    env: Object.assign({}, process.env, { TERM: 'xterm-256color', COLORTERM: 'truecolor' })
+  });
+  rec.term = child;
+  rec.buf = '';
+  rec.cwd = dir;
+  child.onData((data) => {
+    rec.buf += data;
+    if (rec.buf.length > TERM_BUF_MAX) rec.buf = rec.buf.slice(rec.buf.length - TERM_BUF_MAX);
+    const s = JSON.stringify({ type: 'data', data });
+    for (const c of Array.from(rec.conns)) {
+      if (c.readyState === c.OPEN) { try { c.send(s); } catch (e) {} }
+    }
+  });
+  child.onExit(({ exitCode }) => {
+    if (child._respawn) { child._respawn = false; return; }
+    if (termSessions.get(rec.id) === rec && rec.term === child) termSessions.delete(rec.id);
+    try { if (child.pid && process.getpgid(child.pid) === child.pid) process.kill(-child.pid, 'SIGHUP'); } catch (e) {}
+    try { child.kill(); } catch (e) {}
+    const s = JSON.stringify({ type: 'exit', code: exitCode });
+    for (const c of Array.from(rec.conns)) {
+      if (c.readyState === c.OPEN) { try { c.send(s); } catch (e) {} }
+    }
+  });
+  return child;
+}
+
+termWss.on('connection', (ws, req) => {
+  const q = new URL(req.url || '/', 'http://localhost').searchParams;
+  const id = q.get('id') || ('t-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));
+  let startDir = ROOT_DIR;
+  try {
+    const c = q.get('cwd');
+    if (c != null && c !== '') {
+      const resolved = path.resolve(ROOT_DIR, c);
+      if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) startDir = resolved;
+    }
+  } catch (e) {}
+  let rec = termSessions.get(id);
+  const fresh = !rec || !rec.term;
+  if (fresh) {
+    try {
+      rec = { id, term: null, buf: '', conns: new Set(), cwd: startDir };
+      termSessions.set(id, rec);
+      termSpawn(rec, startDir);
+    } catch (e) {
+      ws.send(JSON.stringify({ type: 'data', data: '\r\n\x1b[31m[selfEx] ' + termPtyErrorHint(e) + '\x1b[0m\r\n' }));
+      try { ws.close(); } catch (err) {}
+      return;
+    }
+  }
+  rec.conns.add(ws);
+  ws.send(JSON.stringify({ type: 'data', data: fresh ? TERM_WELCOME : rec.buf }));
+  ws.on('message', (raw) => {
+    try {
+      const msg = JSON.parse(String(raw));
+      const t = rec.term;
+      if (!t) return;
+      if (msg.type === 'input') {
+        t.write(msg.data);
+      } else if (msg.type === 'resize') {
+        t.resize(Number(msg.cols) || 80, Number(msg.rows) || 24);
+      } else if (msg.type === 'cd') {
+        const dir = String(msg.path || '');
+        if (dir) rec.cwd = dir;
+        t.write('cd ' + JSON.stringify(dir) + ' && clear\n');
+      } else if (msg.type === 'kill') {
+        try { t.kill(); } catch (e) {}
+        try { if (t.pid && process.getpgid(t.pid) === t.pid) process.kill(-t.pid, 'SIGHUP'); } catch (e) {}
+        termSessions.delete(id);
+        try { ws.close(); } catch (e) {}
+      }
+    } catch (e) {}
+  });
+  ws.on('close', () => { if (rec) rec.conns.delete(ws); });
+  ws.on('error', () => { if (rec) rec.conns.delete(ws); });
+});
+
+termServer.listen(PORT, HOST, () => {
+  console.log(`selfEx listening on http://${HOST}:${PORT}`);
+  console.log(`Root: ${ROOT_DIR}`);
+  /* node-pty の事前チェック。ビルド漏れがあれば起動ログに警告して早期発見する */
+  try { require('node-pty'); }
+  catch (e) {
+    console.error('[selfEx] WARNING: node-pty が読み込めません。ターミナルは使えません: ' + termPtyErrorHint(e));
+  }
+  /* OnlyOffice 用のブリッジ待受を復元（設定済み環境向け。失敗しても起動は継続） */
+  (async () => { try { const b = await ooBridgeInfo(); if (b) ooEnsureBridgeListen(b.gateway); } catch (e) {} })();
+  bootRestoreWeb();
+  bkEnsureWatch();
+  rcEnsureWatch();
+});

@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<title>Ventoy-UI v0.7.1</title>
+<style>
+  body { font-family: sans-serif; max-width: 760px; margin: 0 auto; padding: 16px; background: #f4f6f8; color: #222; }
+  h1 { font-size: 1.6em; }
+  .card { background: #fff; border-radius: 10px; padding: 16px; margin: 12px 0; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+  .card h2 { margin-top: 0; font-size: 1.15em; border-bottom: 1px solid #eee; padding-bottom: 6px; }
+  button { font-size: 1em; padding: 10px 18px; border-radius: 8px; border: 1px solid #888; cursor: pointer; }
+  button.primary { background: #1976d2; color: #fff; border-color: #1976d2; }
+  button.danger { background: #c62828; color: #fff; border-color: #c62828; font-weight: bold; }
+  button:disabled { opacity: .5; cursor: wait; }
+  select, input[type=text], input[type=number] { font-size: 1em; padding: 8px; width: 100%; box-sizing: border-box; margin: 4px 0 10px; }
+  label { display: block; margin: 8px 0; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 200px; }
+  #log { background: #111; color: #0f0; font-family: monospace; font-size: .85em; height: 280px; overflow-y: auto; white-space: pre-wrap; padding: 10px; border-radius: 8px; }
+  .progress { background: #e0e0e0; border-radius: 6px; height: 12px; overflow: hidden; }
+  .progress > div { background: #1976d2; height: 100%; width: 0%; transition: width .3s; }
+  .progress-text { font-size: .8em; color: #666; margin-top: 4px; }
+  .status-msg { margin: 6px 0; font-size: .9em; }
+  #isoFiles { font-size: .9em; }
+  #isoFiles li { margin: 2px 0; }
+  .muted { color: #666; font-size: .9em; }
+  .warn { color: #c62828; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Ventoy-UI <span id="version">v0.7.1</span></h1>
+<p class="muted">CachyOS (デスクトップ環境なし) 向け Ventoy 作成 Web-UI ・ 127.0.0.1:3363にバインド (Tailscale Serve経由でhttps公開)</p>
+
+<div class="card">
+  <h2>1. Ventoyをダウンロード</h2>
+  <p>状態: <span id="ventoyStatus">確認中...</span></p>
+  <button id="btnDownload" class="primary" onclick="downloadVentoy()">Ventoyをダウンロード</button>
+  <p class="muted">__VENTOY_DIR__ を作成し、その中に最新の Ventoy (linux.tar.gz) をダウンロード・展開します。</p>
+</div>
+
+<div class="card">
+  <h2>2. 対象の選択</h2>
+  <label><input type="radio" name="target_type" value="usb" checked onchange="toggleTarget()"> USBドライブ (プルダウンで選択)</label>
+  <label><input type="radio" name="target_type" value="image" onchange="toggleTarget()"> イメージファイル (ventoy.qcow2 等)</label>
+  <div id="usbBox">
+    <select id="device"><option value="">-- 読込中 --</option></select>
+    <button onclick="loadStatus()">ドライブ一覧を更新</button>
+  </div>
+  <div id="imgBox" style="display:none">
+    <label>イメージファイルのパス (絶対パス)
+      <input type="text" id="image_path" value="__DEFAULT_IMAGE_PATH__" placeholder="__DEFAULT_IMAGE_PATH__">
+    </label>
+    <p class="muted">候補: <span id="imgCands">-</span></p>
+    <label><input type="checkbox" id="create_image"> 存在しない場合は新規作成する</label>
+    <label>新規作成サイズ (GiB)
+      <input type="number" id="image_size_gb" value="16" min="1" max="256" step="1">
+    </label>
+    <p class="muted">.qcow2 は qemu-img があれば qcow2形式、無ければ raw形式で作成します。qemu-img が無い場合は <code>sudo pacman -S qemu-img</code> で導入できます。イメージへのVentoy書き込みは qcow2→nbd・raw→loop でブロックデバイス接続して行うため、nbd/loop が無い環境ではUSBドライブを使用してください。</p>
+  </div>
+</div>
+
+<div class="card">
+  <h2>3. オプション (GUI相当)</h2>
+  <div class="row">
+    <div>
+      <label>パーティション形式</label>
+      <label><input type="radio" name="part_style" value="GPT" checked> GPT (デフォルト)</label>
+      <label><input type="radio" name="part_style" value="MBR"> MBR</label>
+    </div>
+    <div>
+      <label>処理モード</label>
+      <label><input type="radio" name="mode" value="install" checked> インストール (-i)</label>
+      <label><input type="radio" name="mode" value="force"> 強制インストール (-I)</label>
+      <label><input type="radio" name="mode" value="update"> アップデート (-u)</label>
+    </div>
+  </div>
+  <label><input type="checkbox" id="secure_boot" checked> Secure Boot サポートを有効にする (既定: ON / -s、OFFで -S)</label>
+  <label>末尾の予約領域 (MB / 0=なし / インストール時のみ有効)
+    <input type="number" id="preserve_mb" value="0" min="0" step="256">
+  </label>
+  <label>パーティションラベル (既定: Ventoy / 空なら既定値)
+    <input type="text" id="label" value="Ventoy">
+  </label>
+  <label><input type="checkbox" id="nondestructive"> 非破壊インストールを試みる (-n)</label>
+</div>
+
+<div class="card">
+  <h2>4. 書き込み</h2>
+  <p class="warn">書き込みを行うと対象ドライブ/ファイルのデータは消去されます。選択をよく確認してください。</p>
+  <button id="btnWrite" class="danger" onclick="writeVentoy()">書き込み</button>
+  <h3>ログ</h3>
+  <div id="log"></div>
+</div>
+
+<div class="card">
+  <h2>5. ISOイメージダウンロード</h2>
+  <p class="muted">USBメモリ / qcow2・img イメージ内のVentoyパーティション (第1パーティション) をマウントし、URL指定でISOイメージを直接保存します。qcow2のマウントには qemu-img が必要です (<code>sudo pacman -S qemu-img</code>)。</p>
+  <p>保存先の状態: <span id="isoMountStatus">確認中...</span></p>
+  <label><input type="radio" name="iso_target_type" value="usb" checked onchange="toggleIsoTarget()"> USBドライブのVentoyパーティション</label>
+  <label><input type="radio" name="iso_target_type" value="image" onchange="toggleIsoTarget()"> イメージファイル内のVentoyパーティション</label>
+  <div id="isoUsbBox">
+    <select id="iso_device"><option value="">-- 読込中 --</option></select>
+  </div>
+  <div id="isoImgBox" style="display:none">
+    <input type="text" id="iso_image_path" value="__DEFAULT_IMAGE_PATH__" placeholder="__DEFAULT_IMAGE_PATH__">
+  </div>
+  <button id="btnIsoMount" onclick="isoMount()">マウント</button>
+  <button id="btnIsoUnmount" onclick="isoUnmount()">アンマウント</button>
+  <h3>保存済みISO</h3>
+  <ul id="isoFiles"><li class="muted">--</li></ul>
+  <h3>または直接URLを入力</h3>
+  <input type="text" id="iso_url" placeholder="https://example.com/linux.iso">
+  <div id="isoDlProgress" style="display:none; margin: 8px 0;">
+    <div class="progress"><div id="isoDlBar"></div></div>
+    <div id="isoDlText" class="progress-text"></div>
+  </div>
+  <div id="isoDlStatus" class="status-msg"></div>
+  <button id="btnIsoDl" class="primary" onclick="isoDownload()">ダウンロード</button>
+  <button id="btnIsoCancel" onclick="isoCancel()" disabled>キャンセル</button>
+</div>
+
+<div class="card">
+  <h2>6. Windows11用設定ファイル作成</h2>
+  <p class="muted">同梱した <code>scripts/ventoy-win.sh</code> を作業ディレクトリへコピーして実行します (外部ダウンロードなし)。Ventoyパーティション直下に <code>ventoy/ventoy.json</code> (Win11チェック回避+自動インストール) と <code>ventoy/autounattend.xml</code> (日本語・ローカルuser・BitLocker無効化等) を作成します。26H2のOOBEで国・キーボード・第2キーボード追加画面が止まらないよう、specializeでデバイス地域 (日本) を先行設定します。</p>
+  <code>cp scripts/ventoy-win.sh win11/ventoy-win.sh<br>
+  chmod +x win11/ventoy-win.sh<br>
+  ./win11/ventoy-win.sh</code>
+  <p class="muted">対象はカード5でマウント中のVentoyパーティション (未マウント時はUSB自動検出)。既存の同名ファイルは上書きされます。</p>
+  <p>作成状態: <span id="win11Status">確認中...</span></p>
+  <ul id="win11Files"><li class="muted">--</li></ul>
+  <label>対象ISOファイル名 (複数ISOがある場合のみ必須。空なら自動 (Windows11_Client_x64〜を優先))
+    <input type="text" id="win11_iso" placeholder="例: Windows11_Client_x64_ja-jp_26300_9457.iso (空なら自動)">
+  </label>
+  <button id="btnWin11" class="primary" onclick="runWin11()">Windows11用設定ファイルを作成する</button>
+</div>
+
+<div class="card">
+  <h2>7. Windowsドライババックアップ・復元スクリプト作成</h2>
+  <p class="muted">USBメモリ (Ventoyデータパーティション) 内に <code>driver-backup</code> フォルダを作成し、Windows側で使う3ファイル (<code>driver_backup.bat</code> / <code>driver_backup.ps1</code> / <code>driver_restore.bat</code>) を書き込みます。バックアップは <code>driver_backup.bat</code> を右クリック→「管理者として実行」、復元は <code>driver_restore.bat</code> をダブルクリック (自動UAC昇格) します。</p>
+  <p>作成先の状態: <span id="driverStatus">確認中...</span></p>
+  <label><input type="radio" name="driver_target_type" value="usb" checked onchange="toggleDriverTarget()"> USBドライブのVentoyパーティション</label>
+  <label><input type="radio" name="driver_target_type" value="image" onchange="toggleDriverTarget()"> イメージファイル内のVentoyパーティション</label>
+  <div id="drvUsbBox">
+    <select id="drv_device"><option value="">-- 読込中 --</option></select>
+  </div>
+  <div id="drvImgBox" style="display:none">
+    <input type="text" id="drv_image_path" value="__DEFAULT_IMAGE_PATH__" placeholder="__DEFAULT_IMAGE_PATH__">
+  </div>
+  <p class="muted">カード5でマウント中の場合はそのパーティションへ書き込みます (未マウント時はここでマウントし、完了後にアンマウントします)。既存の同名ファイルは上書きされます。</p>
+  <ul id="driverFiles"><li class="muted">--</li></ul>
+  <button id="btnDriver" class="primary" onclick="runDriver()">スクリプトを作成する</button>
+</div>
+
+<div class="card">
+  <h2>管理</h2>
+  <button onclick="updateSelf()">同梱ソースからアップデート</button>
+  <button onclick="restartApp()">Ventoy-UIの再起動</button>
+  <p class="muted">アップデートは debian-UI リポジトリに同梱されたソースをコピーして反映します (外部リポジトリへは取得しません)。反映後に自動再起動は行いませんので、必要なら「Ventoy-UIの再起動」を押してください。</p>
+</div>
+
+<script>
+let logTimer = null;
+
+async function loadStatus() {
+  const res = await fetch('/api/status');
+  const j = await res.json();
+  document.getElementById('version').textContent = j.version || 'v0.7.1';
+  const st = j.ventoy_installed ? ('インストール済み' + (j.ventoy_version ? ' (' + j.ventoy_version + ')' : '')) : '未インストール';
+  document.getElementById('ventoyStatus').textContent = st + ' @ ' + j.ventoy_dir;
+  const sel = document.getElementById('device');
+  const cur = sel.value;
+  sel.innerHTML = '';
+  if (!j.devices || j.devices.length === 0) {
+    const o = document.createElement('option');
+    o.value = ''; o.textContent = '-- USBドライブが見つかりません --';
+    sel.appendChild(o);
+  } else {
+    for (const d of j.devices) {
+      const o = document.createElement('option');
+      o.value = d.path;
+      o.textContent = `${d.path} (${d.size} / ${d.model} / ${d.tran})`.trim();
+      sel.appendChild(o);
+    }
+    if (cur) sel.value = cur;
+  }
+  document.getElementById('imgCands').textContent =
+    (j.images && j.images.length) ? j.images.map(i => i.path).join(', ') : '(候補なし。パスを直接入力してください)';
+  const isel = document.getElementById('iso_device');
+  const icur = isel.value;
+  isel.innerHTML = '';
+  if (!j.devices || j.devices.length === 0) {
+    const o = document.createElement('option');
+    o.value = ''; o.textContent = '-- USBドライブが見つかりません --';
+    isel.appendChild(o);
+  } else {
+    for (const d of j.devices) {
+      const o = document.createElement('option');
+      o.value = d.path;
+      o.textContent = `${d.path} (${d.size} / ${d.model} / ${d.tran})`.trim();
+      isel.appendChild(o);
+    }
+    if (icur) isel.value = icur;
+  }
+  const dsel = document.getElementById('drv_device');
+  const dcur = dsel.value;
+  dsel.innerHTML = '';
+  if (!j.devices || j.devices.length === 0) {
+    const o = document.createElement('option');
+    o.value = ''; o.textContent = '-- USBドライブが見つかりません --';
+    dsel.appendChild(o);
+  } else {
+    for (const d of j.devices) {
+      const o = document.createElement('option');
+      o.value = d.path;
+      o.textContent = `${d.path} (${d.size} / ${d.model} / ${d.tran})`.trim();
+      dsel.appendChild(o);
+    }
+    if (dcur) dsel.value = dcur;
+  }
+  refreshIsoStatus();
+  refreshDriverStatus();
+  refreshWin11Status();
+}
+
+function toggleTarget() {
+  const t = document.querySelector('input[name=target_type]:checked').value;
+  document.getElementById('usbBox').style.display = t === 'usb' ? '' : 'none';
+  document.getElementById('imgBox').style.display = t === 'image' ? '' : 'none';
+}
+
+function val(name) { return document.querySelector(`input[name=${name}]:checked`).value; }
+
+function toggleIsoTarget() {
+  const t = document.querySelector('input[name=iso_target_type]:checked').value;
+  document.getElementById('isoUsbBox').style.display = t === 'usb' ? '' : 'none';
+  document.getElementById('isoImgBox').style.display = t === 'image' ? '' : 'none';
+}
+
+function toggleDriverTarget() {
+  const t = document.querySelector('input[name=driver_target_type]:checked').value;
+  document.getElementById('drvUsbBox').style.display = t === 'usb' ? '' : 'none';
+  document.getElementById('drvImgBox').style.display = t === 'image' ? '' : 'none';
+}
+
+function fmtSize(b) {
+  if (b < 0) return '?';
+  if (b < 1024) return b + ' B';
+  const u = ['KB', 'MB', 'GB', 'TB'];
+  let v = b / 1024, i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return v.toFixed(1) + ' ' + u[i];
+}
+
+let isoTimer = null;
+
+async function refreshIsoStatus() {
+  const res = await fetch('/api/iso/status');
+  const j = await res.json();
+  const st = j.mounted
+    ? `${j.backend === 'guest' ? '接続中(guestfish)' : 'マウント中'}: ${j.part}${j.label ? ' (ラベル: ' + j.label + ')' : ''}${j.backend === 'guest' ? '' : ' @ ' + j.mountpoint}`
+    : '未マウント';
+  document.getElementById('isoMountStatus').textContent = st;
+  const ul = document.getElementById('isoFiles');
+  ul.innerHTML = '';
+  if (!j.mounted) {
+    ul.innerHTML = '<li class="muted">マウントすると保存済みISOが表示されます</li>';
+  } else if (!j.files || j.files.length === 0) {
+    ul.innerHTML = '<li class="muted">(ISOなし)</li>';
+  } else {
+    for (const f of j.files) {
+      const li = document.createElement('li');
+      li.textContent = `${f.name} (${fmtSize(f.size)})`;
+      ul.appendChild(li);
+    }
+  }
+  updateIsoDlUI(j.download);
+}
+
+function updateIsoDlUI(d) {
+  if (!d) return;
+  const prog = document.getElementById('isoDlProgress');
+  const bar = document.getElementById('isoDlBar');
+  const text = document.getElementById('isoDlText');
+  const status = document.getElementById('isoDlStatus');
+  document.getElementById('btnIsoCancel').disabled = !d.running;
+  document.getElementById('btnIsoDl').disabled = !!d.running;
+  if (d.running) {
+    prog.style.display = '';
+    if (d.total > 0) {
+      const pct = Math.min(100, d.received / d.total * 100);
+      bar.style.width = pct.toFixed(1) + '%';
+      text.textContent = `${d.filename}: ${fmtSize(d.received)} / ${fmtSize(d.total)} (${pct.toFixed(1)}%)`;
+    } else {
+      bar.style.width = '100%';
+      text.textContent = `${d.filename}: ${fmtSize(d.received)} ダウンロード中...`;
+    }
+    status.textContent = '';
+  } else {
+    if (d.done) {
+      prog.style.display = 'none';
+      status.textContent = d.message || '';
+    } else {
+      prog.style.display = 'none';
+    }
+  }
+}
+
+function pollIsoDl() {
+  if (isoTimer) clearInterval(isoTimer);
+  isoTimer = setInterval(async () => {
+    const res = await fetch('/api/iso/status');
+    const j = await res.json();
+    const ul = document.getElementById('isoFiles');
+    ul.innerHTML = '';
+    if (!j.files || j.files.length === 0) {
+      ul.innerHTML = '<li class="muted">(ISOなし)</li>';
+    } else {
+      for (const f of j.files) {
+        const li = document.createElement('li');
+        li.textContent = `${f.name} (${fmtSize(f.size)})`;
+        ul.appendChild(li);
+      }
+    }
+    updateIsoDlUI(j.download);
+    if (!j.download.running) { clearInterval(isoTimer); isoTimer = null; }
+  }, 1000);
+}
+
+let isoPkgTimer = null;
+
+async function isoMount() {
+  const t = document.querySelector('input[name=iso_target_type]:checked').value;
+  const body = t === 'usb'
+    ? {target_type: 'usb', device: document.getElementById('iso_device').value}
+    : {target_type: 'image', image_path: document.getElementById('iso_image_path').value};
+  if (t === 'usb' && !body.device) { alert('USBドライブを選択してください'); return; }
+  if (t === 'image' && !body.image_path) { alert('イメージパスを入力してください'); return; }
+  const res = await fetch('/api/iso/mount', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await res.json();
+  if (j.need_install) {
+    const pkg = j.need_install.package;
+    if (confirm(`${pkg} をインストールしますか？\n理由: ${j.need_install.reason}\n\n${j.message}`)) {
+      isoInstallPkg(pkg);
+    } else {
+      refreshIsoStatus();
+    }
+    return;
+  }
+  alert(j.message);
+  refreshIsoStatus();
+}
+
+async function isoInstallPkg(pkg) {
+  const res = await fetch('/api/iso/install-pkg', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({package: pkg})});
+  const j = await res.json();
+  if (!j.ok) { alert(j.message || j.error); return; }
+  setBusy(true);
+  if (isoPkgTimer) clearInterval(isoPkgTimer);
+  const box = document.getElementById('log');
+  isoPkgTimer = setInterval(async () => {
+    const r = await fetch('/api/task');
+    const t = await r.json();
+    box.textContent = (t.log || []).join('\n');
+    box.scrollTop = box.scrollHeight;
+    if (!t.running) {
+      clearInterval(isoPkgTimer); isoPkgTimer = null; setBusy(false); loadStatus();
+      if (t.returncode === 0) {
+        alert(`${pkg} のインストールが完了しました。マウントを再試行します。`);
+        isoMount();
+      } else {
+        alert(`${pkg} のインストールに失敗しました。ログを確認してください。`);
+      }
+    }
+  }, 1000);
+}
+
+async function isoUnmount() {
+  const res = await fetch('/api/iso/unmount', {method: 'POST'});
+  const j = await res.json();
+  alert(j.message);
+  refreshIsoStatus();
+}
+
+async function isoDownload() {
+  const url = document.getElementById('iso_url').value.trim();
+  if (!url) { alert('ISOイメージのURLを入力してください'); return; }
+  try {
+    const res = await fetch('/api/iso/download', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url})});
+    const j = await res.json();
+    if (!j.ok) { alert(j.message || j.error || 'ダウンロードを開始できませんでした'); refreshIsoStatus(); return; }
+  } catch (e) {
+    alert('ダウンロード要求に失敗しました: ' + e);
+    refreshIsoStatus();
+    return;
+  }
+  pollIsoDl();
+}
+
+async function isoCancel() {
+  await fetch('/api/iso/cancel', {method: 'POST'});
+}
+
+async function downloadVentoy() {
+  if (!confirm('Ventoyを __VENTOY_DIR__ にダウンロード・展開します。よろしいですか?')) return;
+  setBusy(true);
+  await fetch('/api/download', {method: 'POST'});
+  pollLog();
+}
+
+async function writeVentoy() {
+  const t = val('target_type');
+  const target = t === 'usb' ? document.getElementById('device').value
+                             : document.getElementById('image_path').value;
+  if (!target) { alert('対象を選択/入力してください'); return; }
+  const mode = val('mode'), part = val('part_style');
+  if (!confirm(`本当に書き込みますか?\n対象: ${target}\nモード: ${mode}\n形式: ${part}\nデータは消去されます。`)) return;
+  const body = {
+    target_type: t,
+    device: document.getElementById('device').value,
+    image_path: document.getElementById('image_path').value,
+    create_image: document.getElementById('create_image').checked,
+    image_size_gb: parseFloat(document.getElementById('image_size_gb').value || '16'),
+    mode, part_style: part,
+    secure_boot: document.getElementById('secure_boot').checked,
+    preserve_mb: parseInt(document.getElementById('preserve_mb').value || '0', 10),
+    label: document.getElementById('label').value,
+    nondestructive: document.getElementById('nondestructive').checked,
+  };
+  setBusy(true);
+  const res = await fetch('/api/install', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await res.json();
+  if (j.error) { alert(j.error); setBusy(false); return; }
+  pollLog();
+}
+
+async function updateSelf() {
+  if (!confirm('GitHubから git pull で更新します。よろしいですか?')) return;
+  setBusy(true);
+  await fetch('/api/update-self', {method: 'POST'});
+  pollLog();
+}
+
+async function restartApp() {
+  if (!confirm('Ventoy-UIを再起動します。よろしいですか?')) return;
+  await fetch('/api/restart', {method: 'POST'});
+  alert('再起動要求を送信しました。数秒後に再読み込みしてください。');
+  setTimeout(() => location.reload(), 5000);
+}
+
+async function runWin11() {
+  const iso = document.getElementById('win11_iso').value.trim();
+  if (!confirm(`Windows11用設定ファイルを作成します。${iso ? '\n対象ISO: ' + iso : ''}\n既存の ventoy.json / autounattend.xml は上書きされます。よろしいですか?`)) return;
+  setBusy(true);
+  const res = await fetch('/api/win11', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({iso_name: iso})});
+  const j = await res.json();
+  if (j.error) { alert(j.error); setBusy(false); return; }
+  pollLog();
+}
+
+async function runDriver() {
+  const t = document.querySelector('input[name=driver_target_type]:checked').value;
+  const body = t === 'usb'
+    ? {target_type: 'usb', device: document.getElementById('drv_device').value}
+    : {target_type: 'image', image_path: document.getElementById('drv_image_path').value};
+  if (t === 'usb' && !body.device) { alert('USBドライブを選択してください'); return; }
+  if (t === 'image' && !body.image_path) { alert('イメージパスを入力してください'); return; }
+  if (!confirm('USBメモリ内に driver-backup フォルダを作成し、ドライババックアップ・復元スクリプト (3ファイル) を書き込みます。既存の同名ファイルは上書きされます。よろしいですか?')) return;
+  setBusy(true);
+  const res = await fetch('/api/driver', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await res.json();
+  if (j.error || j.ok === false) { alert(j.message || j.error); setBusy(false); return; }
+  pollLog();
+}
+
+async function refreshDriverStatus() {
+  try {
+    const res = await fetch('/api/driver/status');
+    const j = await res.json();
+    const st = !j.mounted ? '未マウント (カード5でマウントするか、下のボタンで自動作成します)'
+      : (j.exists ? `作成済み: ${j.mountpoint}/driver-backup` : '未作成');
+    document.getElementById('driverStatus').textContent = st;
+    const ul = document.getElementById('driverFiles');
+    ul.innerHTML = '';
+    if (!j.mounted) {
+      ul.innerHTML = '<li class="muted">マウントすると作成状態が表示されます</li>';
+    } else if (!j.files || j.files.length === 0) {
+      ul.innerHTML = '<li class="muted">(driver-backup なし)</li>';
+    } else {
+      for (const f of j.files) {
+        const li = document.createElement('li');
+        li.textContent = `${f.name} (${fmtSize(f.size)})`;
+        ul.appendChild(li);
+      }
+    }
+  } catch (e) {
+    document.getElementById('driverStatus').textContent = '確認失敗';
+  }
+}
+
+async function refreshWin11Status() {
+  try {
+    const res = await fetch('/api/win11/status');
+    const j = await res.json();
+    let st;
+    if (!j.mounted) {
+      st = '未マウント (カード5でマウントすると作成状態が表示されます)';
+    } else if (j.exists) {
+      st = `作成済み: ${j.mountpoint}/ventoy/ (ventoy.json / autounattend.xml)`;
+    } else {
+      const missing = (j.files || []).filter(f => !f.exists).map(f => f.name);
+      st = missing.length === 2 ? '未作成' : `一部のみ作成済み (不足: ${missing.join(', ')})`;
+    }
+    document.getElementById('win11Status').textContent = st;
+    const ul = document.getElementById('win11Files');
+    ul.innerHTML = '';
+    if (!j.mounted) {
+      ul.innerHTML = '<li class="muted">マウントすると作成状態が表示されます</li>';
+    } else {
+      for (const f of (j.files || [])) {
+        const li = document.createElement('li');
+        li.textContent = f.exists ? `${f.name} (${fmtSize(f.size)})` : `${f.name} (なし)`;
+        ul.appendChild(li);
+      }
+    }
+  } catch (e) {
+    document.getElementById('win11Status').textContent = '確認失敗';
+  }
+}
+
+async function pollLog() {
+  if (logTimer) clearInterval(logTimer);
+  const box = document.getElementById('log');
+  logTimer = setInterval(async () => {
+    const res = await fetch('/api/task');
+    const j = await res.json();
+    box.textContent = (j.log || []).join('\n');
+    box.scrollTop = box.scrollHeight;
+    if (!j.running) { clearInterval(logTimer); logTimer = null; setBusy(false); loadStatus(); }
+  }, 1000);
+}
+
+function setBusy(b) {
+  document.getElementById('btnDownload').disabled = b;
+  document.getElementById('btnWrite').disabled = b;
+  document.getElementById('btnWin11').disabled = b;
+  document.getElementById('btnDriver').disabled = b;
+}
+
+loadStatus();
+toggleTarget();
+toggleIsoTarget();
+toggleDriverTarget();
+</script>
+</body>
+</html>

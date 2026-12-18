@@ -1,0 +1,65 @@
+#!/bin/sh
+#
+# debian-isopart initramfs hook
+# debian-isopart の local-premount スクリプトが起動時に必要とする
+# ツールを initramfs に同梱する (通常の initramfs には無いものがある)。
+#   resize2fs ... ext4 オフライン縮小 (stock initramfs に無い)
+#   sfdisk ...... GPT パーティション縮小/作成 (stock には fdisk のみ)
+#   mke2fs ...... 新パーティションの ext4 フォーマット (stock にもあるが明示)
+#   dumpe2fs .... 現在の FS ブロック数取得 (stock に無い)
+# e2fsck/fsck.ext4/blkid/partprobe は stock initramfs に入っている。
+
+PREREQ=""
+
+prereqs()
+{
+	echo "${PREREQ}"
+}
+
+case "${1}" in
+	prereqs)
+		prereqs
+		exit 0
+		;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+# 第2引数で /sbin を指定すると「対象ファイル名」と解釈されることがあるため指定しない
+copy_exec /sbin/resize2fs
+copy_exec /sbin/sfdisk
+copy_exec /usr/sbin/dumpe2fs
+# mke2fs は stock initramfs では BusyBox アプレットへのリンクが先に作られており、
+# そのままだと copy_exec が「コピー済み」と判定して本物を入れない。
+# BusyBox 版は -t オプションを持たないため、先に取り除いてから本物をコピーする。
+rm -f "${DESTDIR}/usr/sbin/mke2fs" "${DESTDIR}/sbin/mke2fs"
+copy_exec /sbin/mke2fs
+# 念のため別名でも使えるようにする (premount 側は debian-mke2fs を優先する)
+if [ -f "${DESTDIR}/usr/sbin/mke2fs" ]; then
+	cp -p "${DESTDIR}/usr/sbin/mke2fs" "${DESTDIR}/usr/sbin/debian-mke2fs" 2>/dev/null || true
+fi
+# 本物 mke2fs 用の設定ファイル (無くても動くが同梱しておく)
+if [ -f /etc/mke2fs.conf ]; then
+	mkdir -p "${DESTDIR}/etc"
+	cp -p /etc/mke2fs.conf "${DESTDIR}/etc/mke2fs.conf"
+fi
+# LVM ルートの場合に premount 側が使う (通常パーティション環境に無くてもよい)
+if [ -x /usr/sbin/lvm ]; then
+	copy_exec /usr/sbin/lvm
+	mkdir -p "${DESTDIR}/etc/lvm"
+	if [ -f /etc/lvm/lvm.conf ]; then
+		cp -p /etc/lvm/lvm.conf "${DESTDIR}/etc/lvm/lvm.conf" 2>/dev/null || true
+	fi
+	for _lvcent in pvresize lvresize pvs lvs vgs; do
+		ln -sf lvm "${DESTDIR}/usr/sbin/${_lvcent}" 2>/dev/null || true
+	done
+fi
+copy_exec /sbin/e2fsck
+copy_exec /sbin/blkid
+copy_exec /sbin/partprobe
+# premount 側が使う汎用ツール (initrd に無い環境があるため存在すれば同梱する)
+for _u in basename dirname awk head tail cut sort tee sync mkfs.ext4 mknod; do
+	if command -v "$_u" >/dev/null 2>&1; then
+		copy_exec "$_u" 2>/dev/null || true
+	fi
+done

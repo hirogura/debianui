@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>selfcode</title>
+<link rel="stylesheet" href="/xterm-css/xterm.css">
+<link rel="stylesheet" href="/css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='16' fill='%236e7681'/><text x='36' y='70' font-size='52' text-anchor='middle' fill='white' font-family='monospace' font-weight='bold'>S</text><polyline points='58,40 80,54 58,68' fill='none' stroke='%23d1d5db' stroke-width='9' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <span class="logo"><svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><text x="36" y="70" font-size="52" text-anchor="middle" fill="#fff" font-family="monospace" font-weight="bold">S</text><polyline points="58,40 80,54 58,68" fill="none" stroke="#d1d5db" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <span class="title-wrap"><span class="title">selfcode</span><span class="version">v.4.7.0</span></span>
+    </div>
+    <button id="btn-explorer" class="btn toggle active" title="エクスプローラの表示切替"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
+    <button id="btn-refresh" class="btn" title="リフレッシュ"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></button>
+    <button id="btn-new-file" class="btn" title="新しいファイル"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></button>
+    <button id="btn-new-folder" class="btn" title="新しいフォルダ"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg></button>
+    <button id="btn-container" class="btn toggle" title="コンテナを選択 (LXD/Docker)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg><span class="btn-label">コンテナ</span></button>
+    <div class="topbar-actions">
+      <button id="btn-editor" class="btn toggle active" title="エディタの表示切替"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg><span>エディタ</span></button>
+      <span class="divider"></span>
+      <button id="btn-terminal" class="btn toggle" title="ターミナルの表示切替 (Ctrl+J)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span>ターミナル</span></button>
+      <button id="btn-root" class="btn toggle" title="Root モード（ON で opencode/cline/freebuff/kilo/agy/copilot を root で実行）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>root</span></button>
+      <button id="btn-opencode" class="btn toggle" title="opencode を分割ターミナルで起動">opencode</button>
+      <button id="btn-cline" class="btn toggle" title="cline を分割ターミナルで起動">cline</button>
+      <button id="btn-kilo" class="btn toggle" title="kilo を分割ターミナルで起動">kilo</button>
+      <button id="btn-freebuff" class="btn toggle" title="freebuff チャットをターミナルで起動">freebuff</button>
+      <button id="btn-ag" class="btn toggle" title="Antigravity CLI (agy) を分割ターミナルで起動">agy</button>
+      <button id="btn-copilot" class="btn toggle" title="GitHub Copilot CLI (copilot) を分割ターミナルで起動">Copilot</button>
+      <button id="btn-hermes" class="btn toggle" title="Hermes Agent パネル（導入・設定・起動）">Hermes</button>
+      <button id="btn-aisettings" class="btn toggle" title="AI設定パネルの表示切替"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg><span>AI設定</span></button>
+      <button id="btn-github" class="btn toggle" title="GitHub パネル（連携設定・リポジトリ操作）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg><span>GitHub</span></button>
+      <button id="btn-memo" class="btn toggle" title="メモの表示切替"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11l5-5V5a2 2 0 0 0-2-2Z"/><path d="M14 3v4a2 2 0 0 0 2 2h4"/><line x1="8" y1="13" x2="12" y2="13"/><line x1="8" y1="17" x2="12" y2="17"/></svg><span>メモ</span></button>
+      <span class="divider"></span>
+      <button id="btn-restart" class="btn" title="selfcode を再起動 (systemctl restart selfcode)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg><span>リスタート</span></button>
+      <button id="btn-update" class="btn" title="selfcode を最新版に更新（公式インストールスクリプトを取得して実行）"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>アップデート</span></button>
+    </div>
+  </header>
+
+  <div id="layout">
+    <aside id="sidebar">
+      <div class="sidebar-head">
+        <span>EXPLORER</span>
+        <div class="sidebar-head-actions">
+          <button id="btn-tree-collapse" class="btn small" title="展開中のフォルダをすべて折りたたむ">折り畳む</button>
+          <label class="hidden-toggle" title="隠しファイルを表示"><input type="checkbox" id="show-hidden" checked><span>隠し</span></label>
+        </div>
+      </div>
+      <div id="tree" class="tree"></div>
+    </aside>
+    <div class="divider-v" id="divider-sidebar" title="ドラッグで幅を調整"></div>
+
+    <main id="main">
+      <div id="tabs" class="tabs"></div>
+      <div id="editor-host" class="editor-host">
+        <div id="empty-state" class="empty-state">
+          <div class="empty-inner">
+            <div class="empty-logo"><svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><text x="36" y="70" font-size="52" text-anchor="middle" fill="#fff" font-family="monospace" font-weight="bold">S</text><polyline points="58,40 80,54 58,68" fill="none" stroke="#d1d5db" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <h1>selfcode</h1>
+            <div class="empty-shortcuts">
+              <span><kbd>Ctrl</kbd>+<kbd>S</kbd> 保存</span>
+              <span><kbd>Ctrl</kbd>+<kbd>J</kbd> ターミナル</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <div class="divider-v hidden" id="divider-terminal" title="右へドラッグでエディタを広げる（ターミナル以降を右へ押し出す）"></div>
+    <div id="terminal" class="terminal hidden">
+      <div class="panel-head">
+        <span><span class="term-resize-grip" title="右へドラッグでターミナルを広げる／左へドラッグで狭める">↔</span>TERMINAL <span class="hint">横スクロール対応 / Shift+dragで選択、Ctrl+Cでコピー</span></span>
+        <div>
+          <button id="btn-term-clear" class="btn small" title="クリア">クリア</button>
+          <button id="btn-term-split" class="btn small" title="右側にターミナルを1つ追加（現在のフォルダ）">分割</button>
+          <button id="btn-term-refresh" class="btn small" title="ターミナルをリセットして閉じる"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
+        </div>
+      </div>
+      <div id="terminal-workspace"></div>
+    </div>
+
+
+    <div class="divider-v hidden" id="divider-hermes" title="固定幅のパネル区切り"></div>
+    <aside id="hermes" class="hermes hidden">
+      <div class="hermes-head">
+        <span>Hermes <span class="hint">Agent 導入・設定</span></span>
+        <div class="hermes-head-actions">
+          <button id="btn-hermes-close" class="btn small" title="閉じる">×</button>
+        </div>
+      </div>
+      <div class="hermes-body">
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>状態</span></div>
+          <div class="gh-status" id="hermes-status">読み込み中…</div>
+          <div class="gh-actions">
+            <button id="btn-hermes-install" class="btn small primary" title="Hermes Agent とヘッドレスブラウザ環境をインストールする">インストール</button>
+            <button id="btn-hermes-refresh" class="btn small" title="状態を再取得する">状態更新</button>
+          </div>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>Gemini APIキー</span></div>
+          <div class="gh-field">
+            <label for="hermes-gemini-key">GOOGLE_API_KEY（Gemini 無料枠など）</label>
+            <div class="gh-token-row">
+              <input id="hermes-gemini-key" type="password" placeholder="AIza…" autocomplete="off">
+              <button id="hermes-key-toggle" class="btn small" title="表示/非表示">👁</button>
+            </div>
+          </div>
+          <div class="gh-actions">
+            <button id="hermes-key-save" class="btn small primary">保存</button>
+            <button id="hermes-key-clear" class="btn small danger">クリア</button>
+          </div>
+          <div id="hermes-key-status" class="gh-status"></div>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>操作</span></div>
+          <div class="gh-field">
+            <label for="hermes-model">起動時のモデル（--model に渡されます。空欄なら既定）</label>
+            <input id="hermes-model" type="text" list="hermes-model-options" placeholder="候補から選択、または直接入力" autocomplete="off" spellcheck="false">
+            <datalist id="hermes-model-options">
+              <option value="gemini/gemini-2.5-flash"></option>
+              <option value="gemini/gemini-2.5-flash-lite"></option>
+              <option value="gemini/gemini-3.5-flash-lite"></option>
+              <option value="gemini/gemini-2.5-pro"></option>
+              <option value="gemini/gemini-2.0-flash"></option>
+              <option value="openrouter/google/gemini-2.5-flash"></option>
+              <option value="anthropic/claude-sonnet-4.6"></option>
+              <option value="openai/gpt-5.5"></option>
+            </datalist>
+          </div>
+          <div class="gh-actions">
+            <button id="btn-hermes-open" class="btn small" title="ターミナルで hermes を起動する">ターミナルでHermesを起動</button>
+          </div>
+          <div class="gh-status" style="white-space:normal">Hermes はCLIエージェントです。導入・APIキー設定後はターミナルで <code>hermes</code> を実行して対話・作業できます。ブラウザ操作用の CDP ブラウザは下のセクションから起動します。</div>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>ブラウザ (CDP)</span></div>
+          <div class="gh-field">
+            <label>起動モード</label>
+            <div class="gh-prof-tabs" id="hermes-browser-modes">
+              <button type="button" class="gh-prof-tab active" data-mode="headless">ヘッドレス</button>
+              <button type="button" class="gh-prof-tab" data-mode="desktop">デスクトップ</button>
+            </div>
+          </div>
+          <div class="gh-status" id="hermes-browser-status">読み込み中…</div>
+          <div class="gh-actions">
+            <button id="btn-hermes-browser-start" class="btn small primary" title="選択したモードで CDP ブラウザを起動する">CDPブラウザ起動</button>
+            <button id="btn-hermes-browser-stop" class="btn small danger" title="Hermes 用の CDP ブラウザを停止する">停止</button>
+          </div>
+          <div class="gh-status" style="white-space:normal">
+            <code>http://localhost:9222</code> で待ち受けます。<b>ヘッドレス</b>は Xvfb 上の専用ブラウザで KDE セッションに影響しません。<b>デスクトップ</b>は KDE にウィンドウを表示します。開いているブラウザに CDP は後付けできないため、専用プロファイルで別起動します。
+          </div>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>ログ</span></div>
+          <pre id="hermes-log" class="beacon-log" hidden></pre>
+          <div id="hermes-log-empty" class="gh-status">インストール実行時にログを表示します</div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="divider-v hidden" id="divider-aisettings" title="固定幅のパネル区切り"></div>
+    <aside id="aisettings" class="aisettings hidden">
+      <div class="aisettings-head">
+        <span>AI設定 <span class="hint">AI 関連の設定・機能</span></span>
+        <div class="aisettings-head-actions">
+          <button id="btn-aisettings-close" class="btn small" title="閉じる">×</button>
+        </div>
+      </div>
+      <div class="aisettings-body">
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>opencode</span></div>
+          <label class="aibridge-check"><input type="checkbox" id="ais-oc-auto"><span>自動承認（--auto 付きで起動）</span></label>
+          <label class="aibridge-check"><input type="checkbox" id="ais-oc-standalone"><span>スタンドアロン（--standalone 付きで起動）</span></label>
+          <div class="gh-actions">
+            <button id="btn-oc-update" class="btn small primary" title="opencode を最新版に更新する（opencode upgrade）">更新</button>
+          </div>
+          <div class="gh-status" id="ais-oc-update-status">opencode の更新状態: 未確認</div>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>kilo</span></div>
+          <label class="aibridge-check"><input type="checkbox" id="ais-kilo-auto"><span>自動承認（--auto 付きで起動）</span></label>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>freebuff</span></div>
+          <label class="aibridge-check"><input type="checkbox" id="ais-freebuff-auto"><span>自動承認（--trust-agents 付きで起動）</span></label>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>agy</span></div>
+          <label class="aibridge-check"><input type="checkbox" id="ais-agy-auto"><span>自動承認（--dangerously-skip-permissions 付きで起動）</span></label>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>Copilot</span></div>
+          <label class="aibridge-check"><input type="checkbox" id="ais-copilot-auto"><span>自動承認（--allow-all 付きで起動）</span></label>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head">
+            <span>ヘッドレスブラウザ</span>
+            <div class="gh-sec-actions"><button id="ais-headless-browser-hint-toggle" class="btn small hint-toggle" title="説明を表示">▲</button></div>
+          </div>
+          <div class="gh-status" id="ais-headless-browser-status">読み込み中…</div>
+          <div class="gh-actions">
+            <button id="btn-headless-browser-install" class="btn small primary" title="Chromium / Xvfb と CDP ブラウザ起動スクリプトをインストールする">インストール</button>
+            <button id="btn-headless-browser-refresh" class="btn small" title="状態を再取得する">状態更新</button>
+            <button id="btn-headless-browser-font" class="btn small" title="日本語フォント (fonts-noto-cjk) をインストールする（ヘッドレスブラウザで日本語を表示するため）">日本語フォント</button>
+          </div>
+          <div class="gh-status collapsed" id="ais-headless-browser-hint" hidden>ブラウザ操作用の CDP ブラウザ環境（Chromium 系ブラウザ / Xvfb / 依存ライブラリ）をインストールします。Hermes CLI 自体は導入しません。インストールすると <code>~/.hermes/</code> に起動・停止スクリプトを配置し、Hermes パネルの「CDPブラウザ起動」から <code>http://localhost:9222</code> で起動できます。コンテナ選択中はそのコンテナ内に導入します。</div>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>beacon.sh（記憶層管理）</span></div>
+          <div class="gh-status" id="ais-beacon-status">読み込み中…</div>
+          <div class="gh-actions">
+            <button id="btn-beacon-install" class="btn small primary" title="beacon.sh (Agent Beacon) をインストールする">インストール</button>
+            <button id="btn-beacon-reinstall" class="btn small" title="導入済みでも CLI とエンドポイントの設定をやり直す（BEACON_DATA_DIR 指定の --log-path で再設定・収集を再開）">再インストール</button>
+          </div>
+          <div class="gh-actions">
+            <button id="btn-beacon-refresh" class="btn small" title="beacon.sh の状態を再取得する">状態更新</button>
+            <button id="btn-beacon-restart" class="btn small" title="beacon-collector（エンドポイントの常駐サービス）を再起動">再起動</button>
+            <button id="btn-beacon-stop" class="btn small danger" title="beacon-collector（エンドポイントの常駐サービス）を停止・無効化する（再開は「再起動」か「再インストール」）">停止</button>
+          </div>
+          <div class="gh-actions">
+            <button id="btn-beacon-folder" class="btn small" title="記憶データフォルダ (BEACON_DATA_DIR) をエクスプローラで開く">記憶フォルダを開く</button>
+            <button id="ais-beacon-hint-toggle" class="btn small hint-toggle" title="説明を表示">▲</button>
+          </div>
+          <pre id="ais-beacon-log" class="beacon-log" hidden></pre>
+          <div class="gh-status collapsed" id="ais-beacon-hint" hidden>beacon.sh (Agent Beacon) は opencode / Claude Code / Codex など 20+ の AI コーディングセッションをローカルに集約する共通記憶層です。「インストール」で CLI とエンドポイントを導入し、セッション記録を BEACON_DATA_DIR（ローカルファースト）直下の runtime.jsonl に収集します（インストール時に --log-path を設定するため、BEACON_DATA_DIR 環境変数だけでは beacon 自体の書き込み先は変わりません）。コンテナ選択中はそのコンテナ内の状態を表示し、「インストール」もコンテナ内に導入します（ホストで稼働していてもコンテナ内で動いていなければセッションは集約されません）。「再インストール」は導入済みでもエンドポイントの書き込み先（--log-path）を現在の BEACON_DATA_DIR で再設定します（旧環境からの移行や「停止」からの収集再開に使用）。「停止」は beacon-collector を停止・無効化して収集をやめます（再開は「再起動」か「再インストール」）。</div>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>一時SSH</span></div>
+          <div class="gh-actions">
+            <button id="btn-ssh-temp" class="btn toggle" title="agy の認証用に SSH のパスワード認証・root ログインを一時的に有効化（もう一度押すと解除）">一時SSH</button>
+            <button id="aisettings-ssh-hint-toggle" class="btn small hint-toggle" title="説明を表示">▲</button>
+          </div>
+          <div class="gh-status collapsed" id="aisettings-ssh-hint" hidden>agy などの OAuth 認証を手元 PC から行えるよう、SSH のパスワード認証・root ログインを一時的に有効化します（もう一度押すと解除）。対象コンテナ／ホストの使い方は実行時にターミナルへ表示されます。</div>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head"><span>通知表示</span></div>
+          <div class="gh-actions" style="padding:0">
+            <label class="aibridge-check" style="flex:1"><input type="checkbox" id="ais-notify"><span>入力待ち・完了時にブラウザ通知する</span></label>
+            <button id="ais-notify-hint-toggle" class="btn small hint-toggle" title="説明を表示">▲</button>
+          </div>
+          <div class="gh-status" id="ais-notify-status">読み込み中…</div>
+          <div class="gh-status collapsed" id="ais-notify-hint" hidden>タスク完了時や AI からの質問・承認確認など入力待ちが発生したとき、このブラウザ（PC側）で知らせます。selfcode のタブを開いていない・他のタブを見ているときでも、OS 通知（クリックでこのタブへ戻れる）・タブタイトルの点滅・着信音でお知らせします。チェックを入れると通知の許可を求めます。</div>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head">
+            <span>ログ</span>
+            <div class="gh-sec-actions"><button id="btn-ai-log-clear" class="btn small" title="ログをクリアする">クリア</button></div>
+          </div>
+          <div class="gh-status" id="ais-log-empty">ログはありません</div>
+          <pre id="ais-log" class="beacon-log" hidden></pre>
+        </div>
+      </div>
+    </aside>
+
+    <div class="divider-v hidden" id="divider-github" title="固定幅のパネル区切り"></div>
+    <aside id="github" class="github hidden">
+      <div class="github-head">
+        <span>GITHUB <span class="hint">連携設定・リポジトリ操作</span></span>
+        <div class="github-head-actions">
+          <button id="btn-github-close" class="btn small" title="閉じる">×</button>
+        </div>
+      </div>
+      <div id="github-body" class="github-body">
+        <div id="gh-settings-section" class="gh-section">
+          <div class="gh-sec-head">
+            <div class="gh-prof-tabs" role="tablist">
+              <button id="gh-prof-1" class="gh-prof-tab" data-index="0" title="設定1 をアクティブにする">設定1</button>
+              <button id="gh-prof-2" class="gh-prof-tab" data-index="1" title="設定2 をアクティブにする">設定2</button>
+            </div>
+            <div class="gh-sec-actions"><button id="gh-settings-toggle" class="btn small" title="たたむ">▾</button></div>
+          </div>
+          <div class="gh-field">
+            <label for="gh-username">ユーザー名</label>
+            <input id="gh-username" type="text" placeholder="GitHub ユーザー名" autocomplete="off">
+          </div>
+          <div class="gh-field">
+            <label for="gh-token">トークン（Personal Access Token）</label>
+            <div class="gh-token-row">
+              <input id="gh-token" type="password" placeholder="ghp_…" autocomplete="off">
+              <button id="gh-token-toggle" class="btn small" title="トークンの表示/非表示">👁</button>
+            </div>
+          </div>
+          <div class="gh-actions">
+            <button id="gh-save" class="btn small primary">保存</button>
+            <button id="gh-check" class="btn small">接続確認</button>
+            <button id="gh-clear" class="btn small danger">クリア</button>
+          </div>
+          <div id="gh-settings-status" class="gh-status"></div>
+          <div class="gh-sep"></div>
+          <div class="gh-field">
+            <label for="gh-git-name">コミット ユーザー名</label>
+            <input id="gh-git-name" type="text" placeholder="git config --global user.name" autocomplete="off">
+          </div>
+          <div class="gh-field">
+            <label for="gh-git-email">メールアドレス</label>
+            <input id="gh-git-email" type="text" placeholder="git config --global user.email" autocomplete="off">
+          </div>
+          <div class="gh-actions">
+            <button id="gh-git-save" class="btn small primary">コミット設定を保存</button>
+            <button id="gh-git-check" class="btn small" title="現在の場所（ホストまたは選択中のコンテナ）の git config --global を表示します">確認</button>
+            <button id="gh-git-apply-all" class="btn small" title="このマシンの全ユーザー（root・実ユーザー）の ~/.gitconfig に同じ名前・メールを書き込みます">全ユーザーに適用</button>
+          </div>
+          <div id="gh-git-status" class="gh-status"></div>
+        </div>
+        <div class="gh-section">
+          <div class="gh-sec-head">
+            <span>リポジトリ</span>
+            <div class="gh-sec-actions">
+              <button id="gh-repos-collapse" class="btn small" title="登録済みリポジトリをすべて折りたたむ">折り畳む</button>
+              <button id="gh-repos-refresh" class="btn small" title="再読み込み">再読み込み</button>
+              <button id="gh-add-toggle" class="btn small primary">＋ 追加</button>
+            </div>
+          </div>
+          <div id="gh-add" class="gh-add hidden">
+            <div class="gh-field">
+              <label for="gh-repo-url">URL または owner/repo</label>
+              <div class="gh-token-row">
+                <input id="gh-repo-url" type="text" placeholder="https://github.com/owner/repo" autocomplete="off">
+                <button id="gh-own-toggle" class="btn small">リポジトリ選択</button>
+              </div>
+            </div>
+            <div class="gh-field">
+              <label for="gh-repo-dir">保存先フォルダ名（省略可）</label>
+              <input id="gh-repo-dir" type="text" placeholder="リポジトリ名が使われます" autocomplete="off">
+            </div>
+            <div class="gh-add-actions">
+              <button id="gh-clone" class="btn small primary">クローン</button>
+              <input id="gh-own-search" type="text" placeholder="リポジトリを絞り込み" autocomplete="off" title="「リポジトリ選択」で開いた一覧をキーワードで絞り込みます">
+            </div>
+            <div id="gh-own" class="gh-own hidden"></div>
+            <div class="gh-field gh-field-existing">
+              <label for="gh-existing">既存フォルダを登録（ワークスペース内のパス）</label>
+              <div class="gh-token-row">
+                <input id="gh-existing" type="text" placeholder="例: workspace/myrepo" autocomplete="off">
+                <button id="gh-register-existing" class="btn small">登録</button>
+              </div>
+            </div>
+          </div>
+          <div id="gh-repos" class="gh-repos"></div>
+        </div>
+        <div id="gh-templates-section" class="gh-section">
+          <div class="gh-sec-head"><span>テンプレート</span><div class="gh-sec-actions"><button id="gh-templates-toggle" class="btn small" title="たたむ">▾</button></div></div>
+          <div class="gh-actions">
+            <button id="gh-tpl-gitignore-btn" class="btn small">gitignore</button>
+            <button id="gh-tpl-agents-btn" class="btn small">AGENTS.md</button>
+          </div>
+          <div id="gh-tpl-gitignore-editor" class="gh-tpl-editor hidden">
+            <div class="gh-field">
+              <label for="gh-tpl-gitignore-text">.gitignore のテンプレート</label>
+              <textarea id="gh-tpl-gitignore-text" class="gh-tpl-text" spellcheck="false" autocomplete="off"></textarea>
+            </div>
+            <div class="gh-actions">
+              <button id="gh-tpl-gitignore-save" class="btn small primary">保存</button>
+              <button id="gh-tpl-reset" class="btn small" title="両方のテンプレートを既定値に戻す">既定値に戻す</button>
+            </div>
+          </div>
+          <div id="gh-tpl-agents-editor" class="gh-tpl-editor hidden">
+            <div class="gh-field">
+              <label for="gh-tpl-agents-text">AGENTS.md のテンプレート</label>
+              <textarea id="gh-tpl-agents-text" class="gh-tpl-text" spellcheck="false" autocomplete="off"></textarea>
+            </div>
+            <div class="gh-actions">
+              <button id="gh-tpl-agents-save" class="btn small primary">保存</button>
+              <button id="gh-tpl-reset-2" class="btn small" title="両方のテンプレートを既定値に戻す">既定値に戻す</button>
+            </div>
+          </div>
+          <div id="gh-templates-status" class="gh-status"></div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="divider-v hidden" id="divider-memo-panel" title="ドラッグで幅を調整"></div>
+    <aside id="memo-panel" class="memo-panel hidden">
+      <div id="memo" class="memo hidden">
+        <div class="memo-head">
+          <span>MEMO <span class="hint">~/workspace/selfcode/data/config/selfcode-memo.md</span></span>
+          <div class="memo-head-actions">
+            <button id="btn-memo-save" class="btn small" title="保存 (Ctrl+S)">Save</button>
+            <button id="btn-memo-close" class="btn small" title="閉じる">×</button>
+          </div>
+        </div>
+        <textarea id="memo-input" placeholder="メモを入力…（Ctrl+S で保存）"></textarea>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- エクスプローラで画像ファイルを開いたときのプレビューモーダル -->
+<div id="image-modal" class="modal hidden">
+  <div class="modal-box image-modal-box">
+    <div class="modal-head">
+      <span id="image-modal-title">画像</span>
+      <button id="image-modal-close" class="btn small" title="閉じる (Esc)">×</button>
+    </div>
+    <div class="image-modal-body">
+      <div id="image-modal-loading" class="image-modal-loading">読み込み中…</div>
+      <img id="image-modal-img" alt="" hidden>
+    </div>
+  </div>
+</div>
+
+<script src="/xterm/xterm.js"></script>
+<script src="/xterm-fit/addon-fit.js"></script>
+<script src="/monaco/loader.js"></script>
+<script src="/js/api.js"></script>
+<script src="/js/github.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>

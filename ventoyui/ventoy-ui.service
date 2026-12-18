@@ -1,0 +1,15 @@
+[Unit]
+Description=Ventoy-UI (Ventoy web installer on 127.0.0.1:3363)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__VENTOYUI_DIR__
+ExecStart=/usr/bin/python3 __VENTOYUI_DIR__/app.py
+Restart=on-failure
+# USB 書き込み・ventoy ディレクトリ作成のため root 実行を想定
+User=root
+
+[Install]
+WantedBy=multi-user.target

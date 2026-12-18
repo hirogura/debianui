@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>selfEx</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="vendor/xterm.css">
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="header-left"><span class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0067c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span><h1>selfEx</h1><span class="version" id="app-version"></span><button class="hdr-btn" id="btn-update" title="GitHubから最新版に更新">アップデート</button><button class="hdr-btn" id="btn-restart" title="selfExサービスを再起動">再起動</button></div>
+      <div class="header-center">
+        <div class="path-bar">
+          <button class="path-btn" id="btn-home" title="ホーム"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></button>
+          <button class="path-btn" id="btn-up" title="親フォルダ"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg></button>
+          <button class="path-btn" id="btn-refresh" title="更新"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
+          <input type="text" id="current-path" class="path-input" readonly>
+          <button class="path-btn" id="btn-copy-path" title="パスをコピー"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg></button>
+        </div>
+      </div>
+      <div class="header-right">
+        <button class="view-btn active" id="btn-list" title="リスト表示"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></button>
+        <button class="view-btn" id="btn-thumb" title="サムネイル表示"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></button>
+        <button class="view-btn" id="btn-split" title="2分割表示"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/></svg></button>
+        <button class="view-btn" id="btn-terminal" title="ターミナル"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></button>
+        <button class="action-btn" id="btn-upload" title="アップロード"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.39 18.39A5 5 0 0018 9h-1.26A8 8 0 103 16.3"/></svg></button>
+        <button class="action-btn" id="btn-fetch-download" title="Webからダウンロード"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
+        <button class="action-btn" id="btn-mkdir" title="フォルダ作成"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg></button>
+        <button class="action-btn" id="btn-createfile" title="新規ファイル作成"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></button>
+        <button class="action-btn" id="btn-toggle-apps" title="アプリ連携パネル開閉"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg></button>
+        <button class="action-btn" id="btn-toggle-backup" title="バックアップパネル開閉"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M6.5 10.5L12 16l5.5-5.5"/><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg></button>
+        <button class="action-btn" id="btn-toggle-rclone" title="rcloneパネル開閉"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m8 17 4 4 4-4"/></svg></button>
+      </div>
+    </header>
+    <div class="main-container">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header tree-header"><h3>フォルダツリー</h3><div class="tree-header-btns"><button class="oo-refresh" id="btn-tree-collapse" title="すべて折り畳む"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg></button><button class="oo-refresh" id="btn-tree-reload" title="フォルダツリーを更新"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button></div></div>
+        <div class="tree-container" id="tree-container"></div>
+      </aside>
+      <div class="resize-handle" id="resize-handle"></div>
+      <main class="content" id="content">
+        <div class="toolbar">
+          <span class="item-count" id="item-count">0 件</span>
+          <div class="sort-controls"><select id="sort-select"><option value="name">名前順</option><option value="size">サイズ順</option><option value="modified">更新日時順</option></select></div>
+        </div>
+        <div class="file-list-wrapper" id="file-list-wrapper">
+          <div class="selection-rect" id="selection-rect"></div>
+          <div class="file-list" id="file-list"></div>
+        </div>
+        <div class="split-resize-handle" id="split-resize-handle" hidden title="上下の区切り"></div>
+        <div class="split-pane" id="split-pane" hidden>
+          <div class="split-toolbar">
+            <span class="split-title">下ペイン</span>
+            <div class="path-bar split-path-bar">
+              <button class="path-btn" id="split-home" title="ホーム"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></button>
+              <button class="path-btn" id="split-up" title="親フォルダ"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg></button>
+              <button class="path-btn" id="split-refresh" title="更新"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
+              <input type="text" id="split-path" class="path-input" readonly>
+            </div>
+            <span class="item-count" id="split-item-count">0 件</span>
+          </div>
+          <div class="file-list-wrapper split-wrapper" id="split-wrapper">
+            <div class="selection-rect" id="split-selection-rect"></div>
+            <div class="file-list split-file-list" id="split-file-list"></div>
+          </div>
+        </div>
+      </main>
+      <div class="term-resize-handle" id="term-resize-handle" hidden title="ターミナルの幅"></div>
+      <aside class="term-pane" id="term-pane" hidden>
+        <div class="term-pane-header">
+          <span class="split-title">ターミナル</span>
+          <span class="item-count" id="term-cwd"></span>
+          <span class="split-toolbar-spacer"></span>
+          <button class="term-btn" id="term-clear" title="画面をクリア">クリア</button>
+          <button class="term-btn" id="term-close" title="閉じる">✕</button>
+        </div>
+        <div class="term-container" id="term-container"></div>
+      </aside>
+      <aside class="right-sidebar" id="right-sidebar">
+        <div class="sidebar-header"><h3>アプリ連携</h3></div>
+        <div class="right-sidebar-body">
+          <div class="oo-card" id="oo-card">
+            <div class="oo-card-header">
+              <span class="oo-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ff6f3d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15l2 2 4-4"/></svg></span>
+              <div class="oo-title-wrap">
+                <div class="oo-title">OnlyOffice</div>
+                <div class="oo-status"><span class="oo-dot" id="oo-dot"></span><span id="oo-status-text">状態確認中...</span></div>
+              </div>
+              <button class="oo-refresh" id="oo-refresh" title="状態を再確認"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
+            </div>
+            <div class="oo-env" id="oo-env"></div>
+            <div class="oo-notice" id="oo-notice" hidden></div>
+            <div class="oo-actions" id="oo-actions"></div>
+            <pre class="oo-log" id="oo-log" hidden></pre>
+          </div>
+          <p class="oo-hint">OnlyOffice Document Server を導入すると Word / Excel / PowerPoint 形式のファイルをブラウザで編集できます。</p>
+            <div class="oo-card" id="ff-card" style="margin-top:10px">
+              <div class="oo-card-header">
+                <span class="oo-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7e57c2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></span>
+                <div class="oo-title-wrap">
+                  <div class="oo-title">フォント追加</div>
+                  <div class="oo-status"><span id="ff-status-text">状態確認中...</span></div>
+                </div>
+                <button class="oo-refresh" id="ff-refresh" title="状態を再確認"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
+              </div>
+              <div class="oo-notice ff-guide" id="ff-notice" hidden></div>
+              <div class="oo-actions" id="ff-actions"></div>
+              <pre class="oo-log" id="ff-log" hidden></pre>
+            </div>
+            <div class="oo-card" id="web-card" style="margin-top:10px">
+              <div class="oo-card-header">
+                <span class="oo-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0ea5e9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg></span>
+                <div class="oo-title-wrap">
+                  <div class="oo-title">Webサーバ</div>
+                  <div class="oo-status"><span id="web-status-text">状態確認中...</span></div>
+                </div>
+                <button class="oo-refresh" id="web-refresh" title="状態を再確認"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
+              </div>
+              <div class="web-body">
+                <label class="web-label" for="web-folder-input">公開フォルダ（パス）</label>
+                <input type="text" id="web-folder-input" class="dialog-input smb-input" placeholder="例: /mnt/share" autocomplete="off">
+                <div class="web-actions">
+                  <button class="oo-btn primary" id="web-start-btn">起動</button>
+                  <button class="oo-btn" id="web-stop-btn" disabled>停止</button>
+                </div>
+                <div class="url-row">
+                  <div class="web-url" id="web-url"></div>
+                  <button class="copy-btn" id="web-copy-btn" title="URLをコピー"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg></button>
+                </div>
+                <button class="oo-btn autostart on" id="web-autostart-btn" title="PC起動時の自動起動を切り替え">自動起動: ON</button>
+              </div>
+            </div>
+            <div class="oo-card" id="smb-card" style="margin-top:10px">
+              <div class="oo-card-header">
+                <span class="oo-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></span>
+                <div class="oo-title-wrap">
+                  <div class="oo-title">Samba</div>
+                  <div class="oo-status"><span id="smb-status-text">状態確認中...</span></div>
+                </div>
+                <button class="oo-refresh" id="smb-refresh" title="状態を再確認"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
+              </div>
+              <div class="oo-notice" id="smb-notice" hidden></div>
+              <div class="smb-body" id="smb-body" hidden>
+                <label class="web-label" for="smb-folder-input">公開フォルダ（パス）</label>
+                <input type="text" id="smb-folder-input" class="dialog-input smb-input" placeholder="例: /mnt/share" autocomplete="off">
+                <label class="web-label" for="smb-username">ユーザー名</label>
+                <input type="text" id="smb-username" class="dialog-input smb-input" placeholder="例: shareuser" autocomplete="off">
+                <label class="web-label" for="smb-password">パスワード</label>
+                <input type="password" id="smb-password" class="dialog-input smb-input" placeholder="パスワード（変更しない場合は空欄）" autocomplete="new-password">
+                <label class="smb-check"><input type="checkbox" id="smb-guest"> 匿名アクセスを許可（ゲストOK）</label>
+                <label class="web-label" for="smb-access">アクセス権</label>
+                <select id="smb-access" class="web-select">
+                  <option value="rw">読み書き可</option>
+                  <option value="ro">読み取り専用</option>
+                </select>
+                <div class="web-actions">
+                  <button class="oo-btn primary" id="smb-start-btn">公開</button>
+                  <button class="oo-btn" id="smb-stop-btn" disabled>停止</button>
+                </div>
+                <div class="url-row">
+                  <div class="web-url" id="smb-url"></div>
+                  <button class="copy-btn" id="smb-copy-btn" title="パスをコピー"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg></button>
+                </div>
+                <div class="url-row">
+                  <div class="web-url" id="smb-url2"></div>
+                  <button class="copy-btn" id="smb-copy-btn2" title="URLをコピー"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg></button>
+                </div>
+                <button class="oo-btn autostart on" id="smb-autostart-btn" title="PC起動時の自動起動を切り替え">自動起動: ON</button>
+                <div class="smb-detail" id="smb-detail"></div>
+              </div>
+              <div class="oo-actions" id="smb-actions"></div>
+              <pre class="oo-log" id="smb-log" hidden></pre>
+            </div>
+          </div>
+      </aside>
+      <aside class="backup-panel hidden" id="backup-panel">
+        <div class="sidebar-header"><h3>バックアップ</h3><button class="oo-refresh" id="bk-close" title="閉じる">✕</button></div>
+        <div class="backup-panel-body">
+          <div class="oo-card" id="bk-main-card">
+            <div class="oo-card-header">
+              <span class="oo-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0067c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M6.5 10.5L12 16l5.5-5.5"/><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg></span>
+              <div class="oo-title-wrap">
+                <div class="oo-title">バックアップ設定</div>
+                <div class="oo-status"><span id="bk-status-text">状態確認中...</span></div>
+              </div>
+              <button class="oo-refresh" id="bk-refresh" title="状態を再確認"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
+            </div>
+            <p class="oo-hint">rsync でソースフォルダをターゲットにコピーします（オプション固定: <code>-r -t -u -v --progress</code>）。フォルダ構成は維持されます。</p>
+            <label class="web-label">ソースフォルダ（複数可）</label>
+            <div class="bk-sources" id="bk-sources"></div>
+            <div class="bk-add-row">
+              <input type="text" id="bk-source-input" class="dialog-input smb-input" placeholder="例: Photos/2026">
+              <button class="oo-btn" id="bk-source-add" title="ソースに追加">追加</button>
+            </div>
+            <div class="oo-hint">フォルダの右クリック「バックアップ追加」でも登録できます。</div>
+            <label class="web-label" for="bk-target">ターゲットフォルダ（1箇所）</label>
+            <input type="text" id="bk-target" class="dialog-input smb-input" placeholder="/mnt/backup/selfex または SSH時はリモートパス">
+            <div class="web-actions">
+              <button class="oo-btn" id="bk-target-check">フォルダ確認</button>
+            </div>
+            <div class="bk-msg" id="bk-target-msg"></div>
+            <div class="bk-fixed">除外: <code>.upload-tmp/</code>（固定）</div>
+            <label class="smb-check"><input type="checkbox" id="bk-mirror"> ソースに無いファイルを削除する</label>
+          </div>
+          <div class="oo-card" id="bk-ssh-card" style="margin-top:10px">
+            <div class="oo-card-header">
+              <span class="oo-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7e57c2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="11" width="20" height="10" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg></span>
+              <div class="oo-title-wrap">
+                <div class="oo-title">SSHリモート接続</div>
+              </div>
+            </div>
+            <label class="smb-check"><input type="checkbox" id="bk-ssh-on"> SSH経由で転送する</label>
+            <div class="smb-body" id="bk-ssh-fields">
+              <label class="web-label" for="bk-ssh-host">ホスト</label>
+              <input type="text" id="bk-ssh-host" class="dialog-input smb-input" placeholder="例: 192.0.2.10" autocomplete="off">
+              <label class="web-label" for="bk-ssh-user">ユーザー</label>
+              <input type="text" id="bk-ssh-user" class="dialog-input smb-input" autocomplete="off">
+              <label class="web-label" for="bk-ssh-port">ポート</label>
+              <input type="text" id="bk-ssh-port" class="dialog-input smb-input" placeholder="22" autocomplete="off">
+              <label class="web-label" for="bk-ssh-key">鍵ファイル</label>
+              <input type="text" id="bk-ssh-key" class="dialog-input smb-input" placeholder="例: /root/.ssh/id_ed25519（任意）" autocomplete="off">
+              <label class="web-label" for="bk-ssh-pw">パスワード</label>
+              <input type="password" id="bk-ssh-pw" class="dialog-input smb-input" placeholder="変更しない場合は空欄" autocomplete="new-password">
+            </div>
+            <div class="web-actions">
+              <button class="oo-btn" id="bk-ssh-test">接続確認</button>
+            </div>
+            <div class="bk-msg" id="bk-ssh-msg"></div>
+            <div class="bk-diag" id="bk-ssh-diag"></div>
+          </div>
+          <div class="oo-card" id="bk-run-card" style="margin-top:10px">
+            <div class="oo-card-header">
+              <span class="oo-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg></span>
+              <div class="oo-title-wrap">
+                <div class="oo-title">実行・監視</div>
+              </div>
+            </div>
+            <label class="web-label" for="bk-mode">監視方式</label>
+            <select id="bk-mode" class="web-select">
+              <option value="interval">間隔で実行</option>
+              <option value="time">指定時刻に実行</option>
+            </select>
+            <div id="bk-interval-row">
+              <label class="web-label" for="bk-interval">監視間隔</label>
+              <select id="bk-interval" class="web-select">
+                <option value="60">1分ごと</option>
+                <option value="300">5分ごと</option>
+                <option value="900">15分ごと</option>
+                <option value="1800">30分ごと</option>
+                <option value="3600">60分ごと</option>
+              </select>
+            </div>
+            <div id="bk-time-row">
+              <label class="web-label">時刻（複数可）</label>
+              <div class="bk-add-row">
+                <span id="bk-times"></span>
+                <button class="oo-btn bk-mini-btn" id="bk-time-add" type="button" title="時刻を追加">＋追加</button>
+              </div>
+              <label class="web-label">曜日</label>
+              <div id="bk-days"></div>
+              <div class="oo-hint">指定した曜日・時刻になったときに実行します。</div>
+            </div>
+            <div class="web-actions">
+              <button class="oo-btn primary" id="bk-save">設定を保存</button>
+              <button class="oo-btn primary" id="bk-run">コピー実行</button>
+            </div>
+            <div class="web-actions">
+              <button class="oo-btn autostart off" id="bk-watch">監視開始</button>
+            </div>
+            <div class="oo-status" id="bk-status"></div>
+            <pre class="oo-log" id="bk-log" hidden></pre>
+          </div>
+        </div>
+      </aside>
+      <aside class="backup-panel rclone-panel hidden" id="rclone-panel">
+        <div class="sidebar-header"><h3>rclone</h3><button class="oo-refresh" id="rc-close" title="閉じる">✕</button></div>
+        <div class="backup-panel-body">
+          <div class="oo-card" id="rc-remote-card">
+            <div class="oo-card-header">
+              <span class="oo-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0067c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span>
+              <div class="oo-title-wrap">
+                <div class="oo-title">クラウドアカウント</div>
+                <div class="oo-status"><span id="rc-remote-status">状態確認中...</span></div>
+              </div>
+              <button class="oo-refresh" id="rc-remote-refresh" title="状態を再確認"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
+            </div>
+            <p class="oo-hint">Googleドライブ / OneDrive を追加・認証すると、転送先として選べるようになります。</p>
+            <div class="rc-remotes" id="rc-remotes"></div>
+            <div class="bk-add-row">
+              <select id="rc-remote-type" class="web-select rc-type-select">
+                <option value="drive">Googleドライブ</option>
+                <option value="onedrive">OneDrive</option>
+              </select>
+              <input type="text" id="rc-remote-name" class="dialog-input smb-input" placeholder="例: gdrive" autocomplete="off">
+              <button class="oo-btn bk-mini-btn" id="rc-remote-add" title="追加して認証">追加</button>
+            </div>
+            <div class="bk-msg" id="rc-remote-msg"></div>
+          </div>
+          <div class="oo-card" id="rc-main-card" style="margin-top:10px">
+            <div class="oo-card-header">
+              <span class="oo-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0067c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m8 17 4 4 4-4"/></svg></span>
+              <div class="oo-title-wrap">
+                <div class="oo-title">rclone バックアップ設定</div>
+                <div class="oo-status"><span id="rc-status-text">状態確認中...</span></div>
+              </div>
+              <button class="oo-refresh" id="rc-refresh" title="状態を再確認"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
+            </div>
+            <p class="oo-hint">rclone でソースフォルダを転送先（クラウド1箇所）へコピーします（固定オプション: <code>--stats 2s --stats-one-line -v</code>）。フォルダ構成は維持されます。</p>
+            <label class="web-label">ソースフォルダ（複数可）</label>
+            <div class="bk-sources" id="rc-sources"></div>
+            <div class="bk-add-row">
+              <input type="text" id="rc-source-input" class="dialog-input smb-input" placeholder="例: Photos/2026">
+              <button class="oo-btn" id="rc-source-add" title="ソースに追加">追加</button>
+            </div>
+            <label class="web-label" for="rc-remote-select">転送先リモート（1箇所）</label>
+            <select id="rc-remote-select" class="web-select"></select>
+            <label class="web-label" for="rc-remote-path">転送先パス</label>
+            <input type="text" id="rc-remote-path" class="dialog-input smb-input" placeholder="例: backup/selfex" autocomplete="off">
+            <div class="web-actions">
+              <button class="oo-btn" id="rc-target-check">フォルダ確認</button>
+            </div>
+            <div class="bk-msg" id="rc-target-msg"></div>
+            <div class="bk-fixed">除外: <code>.upload-tmp/</code>（固定）</div>
+            <label class="smb-check"><input type="checkbox" id="rc-delete"> ソースに無いファイルを削除する</label>
+          </div>
+          <div class="oo-card" id="rc-run-card" style="margin-top:10px">
+            <div class="oo-card-header">
+              <span class="oo-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg></span>
+              <div class="oo-title-wrap">
+                <div class="oo-title">実行・監視</div>
+              </div>
+            </div>
+            <label class="web-label" for="rc-mode">監視方式</label>
+            <select id="rc-mode" class="web-select">
+              <option value="interval">間隔で実行</option>
+              <option value="time">指定時刻に実行</option>
+            </select>
+            <div id="rc-interval-row">
+              <label class="web-label" for="rc-interval">監視間隔</label>
+              <select id="rc-interval" class="web-select">
+                <option value="60">1分ごと</option>
+                <option value="300">5分ごと</option>
+                <option value="900">15分ごと</option>
+                <option value="1800">30分ごと</option>
+                <option value="3600">60分ごと</option>
+              </select>
+            </div>
+            <div id="rc-time-row">
+              <label class="web-label">時刻（複数可）</label>
+              <div class="bk-add-row">
+                <span id="rc-times"></span>
+                <button class="oo-btn bk-mini-btn" id="rc-time-add" type="button" title="時刻を追加">＋追加</button>
+              </div>
+              <label class="web-label">曜日</label>
+              <div id="rc-days"></div>
+              <div class="oo-hint">指定した曜日・時刻になったときに実行します。</div>
+            </div>
+            <div class="web-actions">
+              <button class="oo-btn primary" id="rc-save">設定を保存</button>
+              <button class="oo-btn primary" id="rc-run">コピー実行</button>
+            </div>
+            <div class="web-actions">
+              <button class="oo-btn autostart off" id="rc-watch">監視開始</button>
+            </div>
+            <div class="oo-status" id="rc-status"></div>
+            <pre class="oo-log" id="rc-log" hidden></pre>
+          </div>
+          <div class="oo-card" id="rc-jobs-card" style="margin-top:10px">
+            <div class="oo-card-header">
+              <span class="oo-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7e57c2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span>
+              <div class="oo-title-wrap">
+                <div class="oo-title">ジョブ履歴</div>
+                <div class="oo-status"><span id="rc-jobs-count"></span></div>
+              </div>
+              <button class="oo-refresh" id="rc-jobs-refresh" title="履歴を再読み込み"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
+            </div>
+            <div class="rc-jobs" id="rc-jobs"></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+    <footer class="status-bar"><span id="status-text">準備完了</span><div class="status-progress" id="status-progress" hidden><div class="status-progress-bar" id="status-progress-bar"></div></div></footer>
+  </div>
+  <div class="context-menu" id="context-menu">
+    <div class="menu-item" data-action="open"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg> 開く</div>
+    <div class="menu-item" data-action="edit"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg> OnlyOfficeで編集</div>
+    <div class="menu-item" data-action="download"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ダウンロード</div>
+    <div class="menu-item" data-action="rename"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 114 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg> 名前を変更</div>
+    <div class="menu-item" data-action="favorite" style="display:none"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg> お気に入りに追加</div>
+    <div class="menu-item" data-action="copy-path"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg> パスをコピー</div>
+    <div class="menu-item" data-action="copy-https"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg> httpsパスをコピー</div>
+    <div class="menu-item" data-action="backup-add"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M6.5 10.5L12 16l5.5-5.5"/><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg> バックアップ追加</div>
+    <div class="menu-divider"></div>
+    <div class="menu-item" data-action="info"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg> 詳細情報</div>
+    <div class="menu-item danger" data-action="delete"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg> 削除</div>
+  </div>
+  <div class="context-menu" id="tree-context-menu">
+    <div class="menu-item" data-taction="mkdir"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg> フォルダ作成</div>
+    <div class="menu-item" data-taction="createfile"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg> ファイル作成</div>
+    <div class="menu-divider"></div>
+    <div class="menu-item" data-taction="rename"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 114 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg> 名前を変更</div>
+    <div class="menu-item" data-taction="download"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ダウンロード</div>
+    <div class="menu-divider"></div>
+    <div class="menu-item" data-taction="favorite"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg> お気に入りに追加</div>
+    <div class="menu-item" data-taction="backup-add"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M6.5 10.5L12 16l5.5-5.5"/><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg> バックアップ追加</div>
+    <div class="menu-item" data-taction="open-split"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/></svg> 下ペインで開く</div>
+    <div class="menu-item" data-taction="open-term"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg> ターミナルで開く</div>
+    <div class="menu-divider"></div>
+    <div class="menu-item" data-taction="copy-path"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg> パスをコピー</div>
+    <div class="menu-item" data-taction="info"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg> 詳細情報</div>
+    <div class="menu-divider"></div>
+    <div class="menu-item danger" data-taction="delete"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg> 削除</div>
+  </div>
+  <div class="context-menu" id="background-context-menu">
+    <div class="menu-item" data-baction="mkdir"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg> フォルダ作成</div>
+    <div class="menu-item" data-baction="createfile"><svg class="menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg> ファイル作成</div>
+  </div>
+  <div class="dialog-overlay" id="upload-dialog">
+    <div class="dialog">
+      <div class="dialog-header"><h3>ファイルアップロード</h3><button class="dialog-close" id="upload-cancel">✕</button></div>
+      <div class="dialog-body">
+        <div class="upload-zone" id="upload-zone"><p>ファイル・フォルダをここにドラッグ＆ドロップ</p><p>または</p><button class="btn" id="select-files">ファイルを選択</button> <button class="btn" id="select-folder">フォルダを選択</button><input type="file" id="file-input" multiple hidden><input type="file" id="folder-input" webkitdirectory hidden></div>
+        <div class="upload-list" id="upload-list"></div>
+      </div>
+      <div class="dialog-footer"><button class="btn" id="upload-cancel-btn">キャンセル</button><button class="btn primary" id="upload-start" disabled>アップロード開始</button></div>
+    </div>
+  </div>
+  <div class="dialog-overlay" id="fetch-dialog">
+    <div class="dialog">
+      <div class="dialog-header"><h3>Webからダウンロード</h3><button class="dialog-close" id="fetch-cancel">✕</button></div>
+      <div class="dialog-body">
+        <p class="oo-hint" style="margin-bottom:8px">ファイルへの直リンクを入力してダウンロードします。全てのファイル形式が対象です。</p>
+        <p class="oo-hint" style="margin-bottom:8px">保存先: <code id="fetch-dest"></code></p>
+        <div style="margin-bottom:12px">
+          <label style="display:block;font-size:12px;color:var(--text-secondary);margin-bottom:4px">ファイルの直接URL</label>
+          <input type="text" id="fetch-url" class="dialog-input" placeholder="https://example.com/path/to/file.zip" autocomplete="off">
+        </div>
+        <div id="fetch-status" style="font-size:12px;color:var(--text-secondary);margin-bottom:8px"></div>
+        <div id="fetch-progress-wrap" style="display:none;margin-top:10px">
+          <div style="background:var(--bg-secondary);border-radius:4px;height:12px;overflow:hidden">
+            <div id="fetch-progress-bar" style="background:var(--accent-color);height:100%;width:0%;transition:width 0.3s"></div>
+          </div>
+          <div id="fetch-progress-text" style="font-size:11px;color:var(--text-secondary);margin-top:4px"></div>
+        </div>
+      </div>
+      <div class="dialog-footer"><button class="btn" id="fetch-cancel-btn">閉じる</button><button class="btn" id="fetch-stop-btn" disabled>キャンセル</button><button class="btn primary" id="fetch-start">ダウンロード開始</button></div>
+    </div>
+  </div>
+  <div class="dialog-overlay" id="rename-dialog">
+    <div class="dialog small">
+      <div class="dialog-header"><h3>名前を変更</h3><button class="dialog-close" id="rename-cancel">✕</button></div>
+      <div class="dialog-body"><input type="text" id="rename-input" class="dialog-input" placeholder="新しい名前"></div>
+      <div class="dialog-footer"><button class="btn" id="rename-cancel-btn">キャンセル</button><button class="btn primary" id="rename-confirm">変更</button></div>
+    </div>
+  </div>
+  <div class="dialog-overlay" id="mkdir-dialog">
+    <div class="dialog small">
+      <div class="dialog-header"><h3>フォルダを作成</h3><button class="dialog-close" id="mkdir-cancel">✕</button></div>
+      <div class="dialog-body"><input type="text" id="mkdir-input" class="dialog-input" placeholder="フォルダ名"></div>
+      <div class="dialog-footer"><button class="btn" id="mkdir-cancel-btn">キャンセル</button><button class="btn primary" id="mkdir-confirm">作成</button></div>
+    </div>
+  </div>
+  <div class="dialog-overlay" id="createfile-dialog">
+    <div class="dialog small">
+      <div class="dialog-header"><h3>新規ファイルを作成</h3><button class="dialog-close" id="createfile-cancel">✕</button></div>
+      <div class="dialog-body">
+        <div style="margin-bottom:12px">
+          <label style="display:block;font-size:12px;color:var(--text-secondary);margin-bottom:4px">ファイルタイプ</label>
+          <select id="createfile-type" class="dialog-input">
+            <option value=".xlsx">Excel (.xlsx)</option>
+            <option value=".docx">Word (.docx)</option>
+            <option value=".pptx">PowerPoint (.pptx)</option>
+            <option value=".txt">テキスト (.txt)</option>
+            <option value=".csv">CSV (.csv)</option>
+            <option value=".ods">LibreOffice Calc (.ods)</option>
+            <option value=".odt">LibreOffice Writer (.odt)</option>
+            <option value=".odp">LibreOffice Impress (.odp)</option>
+          </select>
+        </div>
+        <div>
+          <label style="display:block;font-size:12px;color:var(--text-secondary);margin-bottom:4px">ファイル名</label>
+          <input type="text" id="createfile-input" class="dialog-input" placeholder="例: ドキュメント">
+        </div>
+        <div id="createfile-preview" style="margin-top:8px;font-size:12px;color:var(--text-secondary)"></div>
+      </div>
+      <div class="dialog-footer"><button class="btn" id="createfile-cancel-btn">キャンセル</button><button class="btn primary" id="createfile-confirm">作成</button></div>
+    </div>
+  </div>
+  <div class="dialog-overlay" id="mount-dialog">
+    <div class="dialog small">
+      <div class="dialog-header"><h3 id="mount-title">マウント</h3><button class="dialog-close" id="mount-cancel">✕</button></div>
+      <div class="dialog-body">
+        <div style="margin-bottom:12px">
+          <label style="display:block;font-size:12px;color:var(--text-secondary);margin-bottom:4px">デバイス</label>
+          <input type="text" id="mount-device" class="dialog-input" readonly>
+        </div>
+        <div>
+          <label style="display:block;font-size:12px;color:var(--text-secondary);margin-bottom:4px">マウント先（フルパス）</label>
+          <input type="text" id="mount-input" class="dialog-input" placeholder="/mnt/xxx">
+        </div>
+      </div>
+      <div class="dialog-footer"><button class="btn" id="mount-cancel-btn">キャンセル</button><button class="btn primary" id="mount-confirm">マウント</button></div>
+    </div>
+  </div>
+  <div class="dialog-overlay" id="drop-action-dialog">
+    <div class="dialog drop-action">
+      <div class="dialog-header"><h3>ドロップしたファイルをどうしますか</h3><button class="dialog-close" id="drop-cancel">✕</button></div>
+      <div class="dialog-body"><div id="drop-action-message" style="font-size:13px"></div></div>
+      <div class="dialog-footer"><button class="btn" id="drop-cancel-btn">キャンセル</button><button class="btn primary" id="drop-move">ここに移動</button><button class="btn primary" id="drop-copy">ここにコピー</button></div>
+    </div>
+  </div>
+  <div class="dialog-overlay" id="info-dialog">
+    <div class="dialog">
+      <div class="dialog-header"><h3>詳細情報</h3><button class="dialog-close" id="info-close">✕</button></div>
+      <div class="dialog-body"><div class="info-grid" id="info-content"></div></div>
+      <div class="dialog-footer"><button class="btn" id="info-close-btn">閉じる</button></div>
+    </div>
+  </div>
+  <div class="dialog-overlay" id="rc-auth-dialog">
+    <div class="dialog">
+      <div class="dialog-header"><h3 id="rc-auth-title">アカウント認証</h3><button class="dialog-close" id="rc-auth-cancel">✕</button></div>
+      <div class="dialog-body">
+        <div class="oo-status" id="rc-auth-status">認証サーバー起動中...</div>
+        <div id="rc-auth-url-area" hidden>
+          <div class="bk-fixed" style="margin-top:10px">1. ブラウザからリダイレクトを受けるための SSH トンネル</div>
+          <div class="rc-cmd-row"><code id="rc-auth-ssh-cmd"></code><button class="oo-btn bk-mini-btn" id="rc-auth-ssh-copy" type="button">コピー</button></div>
+          <div class="web-actions">
+            <button class="oo-btn" id="rc-auth-ssh-setup" type="button">一時SSHを有効化</button>
+            <button class="oo-btn" id="rc-auth-ssh-teardown" type="button">SSH設定を削除</button>
+          </div>
+          <div class="bk-fixed" style="margin-top:10px">2. ブラウザでログイン</div>
+          <div class="rc-cmd-row">
+            <input type="text" id="rc-auth-url-input" class="dialog-input smb-input" readonly>
+            <a id="rc-auth-url-link" href="#" target="_blank" rel="noopener" class="oo-btn bk-mini-btn">開く</a>
+            <button class="oo-btn bk-mini-btn" id="rc-auth-url-copy" type="button">コピー</button>
+          </div>
+        </div>
+        <div id="rc-auth-done-area" hidden style="text-align:center;padding:20px 0;color:#1a7f37;font-weight:600">認証完了</div>
+      </div>
+      <div class="dialog-footer"><button class="btn" id="rc-auth-close-btn">閉じる</button></div>
+    </div>
+  </div>
+  <script src="vendor/xterm.js"></script>
+  <script src="vendor/addon-fit.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1227 @@
+/* debian-UI - Modern Flat Design */
+
+:root {
+  --bg-base: #0f1117;
+  --bg-surface: #181a20;
+  --bg-elevated: #1f2128;
+  --bg-hover: #262930;
+  --bg-active: #2c2f38;
+  --text-primary: #e4e6eb;
+  --text-secondary: #9ca0ab;
+  --text-muted: #5a5e6b;
+  --accent: #6c8cff;
+  --accent-soft: rgba(108, 140, 255, 0.12);
+  --success: #34c759;
+  --success-soft: rgba(52, 199, 89, 0.12);
+  --warning: #ffb340;
+  --warning-soft: rgba(255, 179, 64, 0.12);
+  --danger: #ff5a5f;
+  --danger-soft: rgba(255, 90, 95, 0.12);
+  --border: #282a30;
+  --radius: 10px;
+  --radius-sm: 6px;
+  --sidebar-w: 200px;
+  --transition: 0.15s ease;
+}
+
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', Roboto, sans-serif;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  display: flex;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── Sidebar ── */
+.sidebar {
+  width: var(--sidebar-w);
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  height: 100vh;
+  z-index: 10;
+}
+
+.logo {
+  padding: 1.1rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.logo-mark {
+  width: 28px;
+  height: 28px;
+  background: var(--accent);
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.logo-mark svg { width: 16px; height: 16px; }
+
+.logo-text {
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.logo-version {
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  padding: 0.05rem 0.38rem;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+
+.logo-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.logo-hostname {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-links {
+  list-style: none;
+  padding: 0.5rem 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bg-active) transparent;
+}
+
+.nav-links::-webkit-scrollbar {
+  width: 6px;
+}
+
+.nav-links::-webkit-scrollbar-thumb {
+  background: var(--bg-active);
+  border-radius: 3px;
+}
+
+.nav-links::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.nav-links li {
+  padding: 0.55rem 1rem;
+  margin: 1px 6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--text-secondary);
+  transition: background var(--transition), color var(--transition);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.nav-links li:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.nav-links li.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.nav-links li svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.nav-links li.active svg { opacity: 1; }
+
+.sidebar-footer {
+  padding: 0.5rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bg-active) transparent;
+}
+
+.btn-sidebar {
+  width: 100%;
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  padding: 0.5rem 0.7rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  transition: background var(--transition), color var(--transition);
+}
+
+.btn-sidebar svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.btn-sidebar:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.btn-sidebar.btn-restart {
+  color: var(--warning);
+}
+
+.btn-sidebar.btn-restart:hover {
+  background: var(--warning-soft);
+}
+
+.btn-sidebar.btn-update {
+  color: var(--accent);
+}
+
+.btn-sidebar.btn-update:hover {
+  background: var(--accent-soft);
+}
+
+.btn-sidebar.btn-reboot {
+  color: var(--danger);
+}
+
+.btn-sidebar.btn-reboot:hover {
+  background: var(--danger-soft);
+}
+
+.btn-sidebar.btn-shutdown {
+  color: var(--danger);
+}
+
+.btn-sidebar.btn-shutdown:hover {
+  background: var(--danger-soft);
+}
+
+
+/* ── Main Content ── */
+.content {
+  margin-left: var(--sidebar-w);
+  padding: 1.8rem 2rem;
+  flex: 1;
+  min-height: 100vh;
+  max-width: 1200px;
+}
+
+body.sidebar-collapsed { --sidebar-w: 64px; }
+
+/* SelfRDP同時表示の埋め込みモード (?view=remotedesktop): サイドバーを隠す */
+body.rdp-embed .sidebar { display: none; }
+
+body.rdp-embed .content {
+  margin-left: 0;
+  max-width: none;
+  padding: 0.5rem 0.8rem;
+}
+
+body.sidebar-collapsed .logo {
+  justify-content: center;
+  padding: 1.1rem 0;
+}
+
+body.sidebar-collapsed .logo-info,
+body.sidebar-collapsed .nav-links li span,
+body.sidebar-collapsed .btn-sidebar span { display: none; }
+
+body.sidebar-collapsed .nav-links li {
+  justify-content: center;
+  padding: 0.55rem 0;
+  margin: 1px 8px;
+}
+
+body.sidebar-collapsed .nav-links li svg { width: 18px; height: 18px; }
+
+body.sidebar-collapsed .sidebar-footer { padding: 0.5rem 0; }
+
+body.sidebar-collapsed .btn-sidebar {
+  justify-content: center;
+  padding: 0.5rem 0;
+}
+
+.tab-content { display: none; }
+.tab-content.active { display: block; }
+
+/* 埋め込みアプリ (selfcode / Disk Manager / selfEx / VM Manager / Easy LXD) 表示中は右ペインいっぱいを使う */
+.content.embedded-app-active {
+  max-width: none;
+  padding: 0.5rem 0.8rem;
+}
+
+#tab-selfcode.active,
+#tab-diskmanager.active,
+#tab-selfex.active,
+#tab-vmmanager.active,
+#tab-easylxd.active {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 1rem);
+  /* ウィンドウが低い場合でもアプリの縦幅を確保する (必要ならページをスクロール) */
+  min-height: 700px;
+}
+
+#tab-selfcode.active .terminal-header,
+#tab-diskmanager.active .terminal-header,
+#tab-selfex.active .terminal-header,
+#tab-vmmanager.active .terminal-header,
+#tab-easylxd.active .terminal-header {
+  margin-bottom: 0.4rem;
+}
+
+/* iframe の親コンテナも flex にして、高さをフレームまで伝播させる */
+#selfcode-container,
+#diskmanager-container,
+#selfex-container,
+#vmmanager-container,
+#easylxd-container {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 埋め込みアプリを右ペインに表示するフレーム */
+.selfcode-frame {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+h1 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin-bottom: 1.2rem;
+  letter-spacing: -0.01em;
+}
+
+h2 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin: 1.6rem 0 0.7rem;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* ── Stats Grid ── */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.8rem;
+}
+
+.stat-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem 1.1rem;
+  transition: border-color var(--transition);
+}
+
+.stat-card:hover {
+  border-color: var(--bg-active);
+}
+
+.stat-label {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 0.35rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.stat-label svg { width: 13px; height: 13px; opacity: 0.6; }
+
+.stat-value {
+  font-size: 1.8rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-bottom: 0.6rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-bar {
+  height: 4px;
+  background: var(--bg-elevated);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-bottom: 0.5rem;
+}
+
+.stat-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.6s ease, background 0.4s;
+  background: var(--accent);
+}
+
+.stat-bar-fill.warn { background: var(--warning); }
+.stat-bar-fill.danger { background: var(--danger); }
+
+.stat-detail {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Tables ── */
+.proc-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.proc-table th,
+.proc-table td {
+  padding: 0.55rem 0.9rem;
+  text-align: left;
+  font-size: 0.8rem;
+}
+
+.proc-table th {
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-bottom: 1px solid var(--border);
+}
+
+.proc-table td {
+  border-bottom: 1px solid var(--border);
+}
+
+.proc-table tr:last-child td { border-bottom: none; }
+
+.proc-table tr:hover td {
+  background: var(--bg-hover);
+}
+
+/* ── Speedtest result ── */
+.speedtest-result {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.speedtest-result-item {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.speedtest-result-wide { grid-column: 1 / -1; }
+
+.speedtest-result-label {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.speedtest-result-value {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.speedtest-result-value a { color: var(--accent); text-decoration: none; }
+.speedtest-result-value a:hover { text-decoration: underline; }
+
+/* ── Buttons ── */
+.btn {
+  padding: 0.4rem 0.75rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 500;
+  transition: background var(--transition), opacity var(--transition);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.btn:hover { opacity: 0.88; }
+
+.btn svg { width: 13px; height: 13px; }
+
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-danger { background: var(--danger); color: #fff; }
+.btn-success { background: var(--success); color: #fff; }
+
+.btn-secondary {
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+
+.btn-secondary:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+.btn-sm { padding: 0.25rem 0.45rem; font-size: 0.72rem; }
+
+.btn-group { display: flex; gap: 0.25rem; }
+
+/* ── Search ── */
+.search-bar { margin-bottom: 1rem; }
+
+.search-bar input {
+  width: 100%;
+  max-width: 360px;
+  padding: 0.55rem 0.85rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  outline: none;
+  transition: border-color var(--transition);
+}
+
+.search-bar input:focus { border-color: var(--accent); }
+
+/* ── Badges ── */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 20px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.badge-active { background: var(--success-soft); color: var(--success); }
+.badge-active::before { background: var(--success); }
+.badge-inactive { background: var(--danger-soft); color: var(--danger); }
+.badge-inactive::before { background: var(--danger); }
+.badge-other { background: var(--bg-elevated); color: var(--text-muted); }
+.badge-other::before { background: var(--text-muted); }
+.badge-warn { background: var(--warning-soft); color: var(--warning); }
+.badge-warn::before { background: var(--warning); }
+
+/* ── Service Detail Panel ── */
+.service-detail {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  width: 480px;
+  max-width: calc(100vw - var(--sidebar-w) - 3rem);
+  max-height: 80vh;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.2rem;
+  overflow-y: auto;
+  z-index: 20;
+  box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+}
+
+.service-detail h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin-bottom: 0.8rem;
+}
+
+.service-detail pre {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  background: var(--bg-base);
+  padding: 0.8rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  line-height: 1.5;
+}
+
+.btn-close {
+  float: right;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+
+/* ── Packages ── */
+.package-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.55rem 0.9rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-bottom: 0.35rem;
+  font-size: 0.82rem;
+  transition: border-color var(--transition);
+}
+
+.package-item:hover { border-color: var(--accent); }
+
+.package-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+.proc-table-wrap {
+  overflow-x: auto;
+}
+
+.status-msg {
+  padding: 0.6rem 0.9rem;
+  border-radius: var(--radius-sm);
+  margin-bottom: 1rem;
+  font-size: 0.82rem;
+  display: none;
+  border: 1px solid transparent;
+}
+
+.status-msg.show { display: block; }
+.status-msg.info { background: var(--accent-soft); color: var(--accent); border-color: rgba(108,140,255,0.15); }
+.status-msg.success { background: var(--success-soft); color: var(--success); border-color: rgba(52,199,89,0.15); }
+.status-msg.error { background: var(--danger-soft); color: var(--danger); border-color: rgba(255,90,95,0.15); }
+
+#toast-container {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 0.5rem;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+#toast-container .status-msg {
+  margin-bottom: 0;
+  min-width: 300px;
+  max-width: 440px;
+}
+
+.muted { color: var(--text-muted); font-size: 0.85rem; }
+
+/* ── Backup / Restore ── */
+.backup-notes {
+  margin: 0 0 0.75rem;
+  padding-left: 1.2rem;
+  font-size: 0.85rem;
+  line-height: 1.9;
+}
+
+.backup-env-status {
+  padding: 0.6rem 0.75rem;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  line-height: 1.8;
+}
+
+.btn:disabled,
+select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn:disabled:hover { opacity: 0.45; }
+
+/* ── Terminal ── */
+.terminal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.terminal-header h1 { margin-bottom: 0; }
+
+/* ターミナル画面はウィンド下部まで領域を使い、できるだけ多く表示する */
+#tab-terminal.active {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 3.6rem); /* .content の上下 padding (1.8rem × 2) を差し引く */
+}
+
+#terminal-container {
+  background: var(--bg-base);
+  border-radius: var(--radius);
+  padding: 0.4rem;
+  flex: 1;
+  min-height: 480px;
+  border: 1px solid var(--border);
+}
+
+/* ── Remote Desktop (SelfRDP 内蔵) ── */
+.rdp-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.8rem 1rem;
+}
+
+.rdp-form-grid input,
+.rdp-form-grid select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.55rem 0.7rem;
+  margin-top: 0.25rem;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+}
+
+.rdp-form-grid input:focus,
+.rdp-form-grid select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.rdp-form-grid input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.rdp-toolbar {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.rdp-session {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1rem;
+  width: 100%;
+  height: min(62vh, 720px);
+  min-height: 320px;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.rdp-session canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  outline: none;
+}
+
+/* ── VNC (noVNC) 表示領域 ──
+   小 (既定) は RDP と同じ列幅いっぱい・62vh。
+   中/大 は列幅 (max-width:1200px) をはみ出して左右の余白まで広げ、
+   ウィンドウ幅に近い大きさにする (左端は通常の位置のまま右へ広がる)。 */
+.vnc-session {
+  margin-bottom: 1rem;
+  width: 100%;
+  height: min(62vh, 720px);
+  min-height: 320px;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.vnc-session.vnc-size-m {
+  width: min(1560px, calc(100vw - var(--sidebar-w) - 3rem));
+  height: min(82vh, 1000px);
+  min-height: 480px;
+}
+
+.vnc-session.vnc-size-l {
+  width: calc(100vw - var(--sidebar-w) - 2rem);
+  height: min(94vh, 1400px);
+  height: min(94dvh, 1400px);
+  min-height: 600px;
+}
+
+.vnc-session iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+
+.vnc-session:fullscreen {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+}
+
+/* ── Spinner ── */
+.spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+  vertical-align: middle;
+  margin-right: 0.4rem;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ── Colors & Utilities ── */
+.text-danger { color: var(--danger) !important; }
+.text-warn { color: var(--warning) !important; }
+.text-accent { color: var(--accent) !important; }
+.text-success { color: var(--success) !important; }
+
+/* ── Wi-Fi Component ── */
+.wifi-card {
+  border-left: 3px solid var(--accent);
+}
+
+.wifi-current-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 0.3rem;
+}
+
+.wifi-ssid-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 0.2rem;
+}
+
+.wifi-ssid-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.icon-lock {
+  width: 13px;
+  height: 13px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.wifi-signal-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.wifi-signal-bar {
+  display: inline-block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  max-width: 60px;
+}
+
+.signal-good { background: var(--success); }
+.signal-medium { background: var(--warning); }
+.signal-weak { background: var(--danger); }
+
+/* ── Modals ── */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(4px);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.modal-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.5rem;
+  width: 100%;
+  max-width: 420px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+}
+
+.modal-card h3 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin-bottom: 0.3rem;
+}
+
+.form-group {
+  margin-bottom: 1.2rem;
+}
+
+.form-group label {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  margin-bottom: 0.4rem;
+  font-weight: 500;
+}
+
+.pwd-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pwd-input-wrap input {
+  width: 100%;
+  padding: 0.55rem 2.4rem 0.55rem 0.8rem;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  outline: none;
+  transition: border-color var(--transition);
+}
+
+.pwd-input-wrap input:focus {
+  border-color: var(--accent);
+}
+
+.btn-pwd-toggle {
+  position: absolute;
+  right: 0.5rem;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.2rem;
+}
+
+.btn-pwd-toggle svg {
+  width: 15px;
+  height: 15px;
+}
+
+.btn-pwd-toggle:hover {
+  color: var(--text-primary);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+/* ── Disk Info (Disk Manager「パーティション操作」と同構成・表示専用) ── */
+.disk-note {
+  padding: 0.6rem 0.8rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  margin-bottom: 1rem;
+  line-height: 1.7;
+}
+
+.disk-legend {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.disk-legend span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.disk-sw {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.disk-sw-free {
+  background: repeating-linear-gradient(45deg, var(--bg-base), var(--bg-base) 3px, var(--border) 3px, var(--border) 6px);
+}
+
+.disk-dev {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+  margin-bottom: 14px;
+  background: var(--bg-secondary);
+}
+
+.disk-dev-path {
+  font-size: 1.05em;
+  font-weight: bold;
+  color: var(--text-primary);
+}
+
+.disk-dev-meta {
+  font-size: 0.85em;
+  color: var(--text-muted);
+  margin-top: 4px;
+  line-height: 1.6;
+}
+
+.disk-dev-meta .disk-serial {
+  color: var(--accent);
+  font-family: 'Fira Code', monospace;
+}
+
+.disk-sys-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 12px;
+  font-size: 0.75em;
+  font-weight: bold;
+  background: rgba(234, 179, 8, 0.2);
+  color: #eab308;
+  margin-left: 8px;
+}
+
+.disk-pbar {
+  display: flex;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  margin-top: 12px;
+  background: var(--bg-base);
+}
+
+.disk-seg {
+  position: relative;
+  border-right: 1px solid var(--bg-base);
+  min-width: 8px;
+  overflow: hidden;
+}
+
+.disk-seg:last-child {
+  border-right: none;
+}
+
+.disk-seg .disk-used {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.disk-seg .disk-seg-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72em;
+  font-weight: bold;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+  overflow: hidden;
+  padding: 0 4px;
+}
+
+.disk-seg.disk-free {
+  background: repeating-linear-gradient(45deg, var(--bg-base), var(--bg-base) 6px, var(--bg-secondary) 6px, var(--bg-secondary) 12px);
+}
+
+.disk-seg.disk-free .disk-seg-label {
+  color: var(--text-muted);
+  text-shadow: none;
+}
+
+.disk-part-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+  font-size: 0.82em;
+}
+
+.disk-part-table th,
+.disk-part-table td {
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  text-align: left;
+}
+
+.disk-part-table th {
+  background: var(--bg-secondary);
+  color: var(--text-muted);
+}
+
+.disk-part-table td {
+  font-family: 'Fira Code', monospace;
+  color: var(--text-secondary);
+}
+
+.disk-ubar {
+  height: 8px;
+  background: var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+  min-width: 80px;
+}
+
+.disk-ubar > div {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 4px;
+}
+
+/* ── Fleet (debian-UI一括管理) ── */
+.fleet-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.7rem;
+}
+
+.fleet-host-link {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 0.92rem;
+  text-decoration: none;
+}
+
+.fleet-host-link:hover { text-decoration: underline; }
+
+.fleet-card .icon-pin {
+  width: 13px;
+  height: 13px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.fleet-metric { margin-bottom: 0.6rem; }
+.fleet-metric:last-child { margin-bottom: 0; }
+
+.fleet-metric-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.25rem;
+}
+
+.fleet-metric-val {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.fleet-metric-detail {
+  color: var(--text-muted);
+  font-weight: 500;
+  font-size: 0.68rem;
+  margin-left: 0.2rem;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.fleet-offline { opacity: 0.65; }
+
+/* ── Responsive ── */
+@media (max-width: 768px) {
+  .sidebar { width: 52px; }
+  .logo-info, .nav-links li span, .btn-sidebar span { display: none; }
+  .nav-links li, .btn-sidebar { justify-content: center; padding: 0.65rem; }
+  .content { margin-left: 52px; padding: 1rem; }
+  /* モバイルではサイドバー幅が 52px 固定のため、VNC表示領域のはみ出し幅も合わせる */
+  .vnc-session.vnc-size-m,
+  .vnc-session.vnc-size-l { width: calc(100vw - 52px - 2rem); }
+  .vnc-session.vnc-size-l { min-height: 420px; }
+  #tab-terminal.active { height: calc(100vh - 2rem); }
+  .stats-grid { grid-template-columns: 1fr 1fr; }
+}

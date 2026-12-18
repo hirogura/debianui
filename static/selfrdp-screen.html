@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OpenCode + このPCの画面 (SelfRDP)</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Crect x='10' y='7' width='12' height='18' rx='2' fill='%23dbe2ee'/%3E%3Crect x='13.5' y='10.5' width='5' height='11' rx='1' fill='%23182438'/%3E%3C/svg%3E">
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#1e1e1e; font-family: system-ui, sans-serif; }
+  #bar { height:34px; display:flex; align-items:center; gap:8px; padding:0 10px; background:#252526; color:#ddd; font-size:12px; border-bottom:1px solid #333; }
+  #bar button { background:#333; color:#eee; border:1px solid #444; border-radius:4px; padding:3px 10px; cursor:pointer; font-size:12px; }
+  #bar button:hover { background:#3e3e42; }
+  #bar .spacer { flex:1; }
+  #wrap { display:flex; height:calc(100% - 35px); }
+  .pane { display:flex; flex-direction:column; min-width:0; }
+  .pane > .label { height:22px; line-height:22px; padding:0 8px; font-size:11px; color:#aaa; background:#252526; border-bottom:1px solid #333; white-space:nowrap; overflow:hidden; }
+  .pane iframe { flex:1; width:100%; border:0; background:#fff; min-height:0; }
+  #divider { width:6px; cursor:col-resize; background:#333; flex:none; }
+  #divider:hover, #divider.drag { background:#007fd4; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span><b>OpenCode</b>（左）＋ <b>このPCの画面</b>（右・SelfRDP）</span>
+  <span class="spacer"></span>
+  <button id="btn-reload" type="button">両方再読み込み</button>
+  <button id="btn-swap" type="button">左右入替</button>
+  <button id="btn-rdp-full" type="button">画面全画面</button>
+</div>
+<div id="wrap">
+  <div class="pane" id="pane-left">
+    <div class="label">OpenCode（会話画面）— 操作はここで</div>
+    <iframe id="frame-left" title="OpenCode"></iframe>
+  </div>
+  <div id="divider" title="ドラッグで幅を調整"></div>
+  <div class="pane" id="pane-right">
+    <div class="label">このPCの画面（SelfRDP）— 右ペインで「接続」を押すとマウス/キーボード操作</div>
+    <iframe id="frame-right" title="このPCの画面"></iframe>
+  </div>
+</div>
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  function ocUrl() {
+    var o = params.get("oc");
+    if (o) return o;
+    var h = location.hostname;
+    // ローカル直結時は OpenCode サービスの既定ポート、それ以外 (Tailscale Serve 経由) は
+    // OpenCode Desktop の公開ポート 3379 番 (debian-UI の OPENCODE_DESKTOP_SERVE_PORT) を使う。
+    if (h === "127.0.0.1" || h === "localhost") return "http://127.0.0.1:49374/";
+    return location.protocol + "//" + h + ":3379/";
+  }
+  function rdpUrl() {
+    var r = params.get("rdp");
+    if (r) return r;
+    // 右ペインは debian-UI と同一オリジンで「リモート操作 (SelfRDP)」タブだけを表示する埋め込みモード。
+    return location.origin + "/?view=remotedesktop";
+  }
+  var left = document.getElementById("frame-left");
+  var right = document.getElementById("frame-right");
+  var paneL = document.getElementById("pane-left");
+  var paneR = document.getElementById("pane-right");
+  var wrap = document.getElementById("wrap");
+  var swapped = false;
+  var basis = 55; // 左ペインの幅 (%)
+
+  function applyBasis() {
+    paneL.style.flex = "0 0 " + basis + "%";
+    paneR.style.flex = "1 1 auto";
+  }
+  function load() {
+    left.src = ocUrl();
+    right.src = rdpUrl() + (rdpUrl().includes("?") ? "&" : "?") + "r=" + Date.now();
+  }
+  applyBasis();
+  load();
+
+  document.getElementById("btn-reload").addEventListener("click", load);
+  document.getElementById("btn-swap").addEventListener("click", function () {
+    swapped = !swapped;
+    paneL.parentNode.insertBefore(paneL, paneR);
+    if (!swapped) paneL.parentNode.insertBefore(paneR, document.getElementById("divider"));
+    applyBasis();
+  });
+  document.getElementById("btn-rdp-full").addEventListener("click", function () {
+    if (right.requestFullscreen) right.requestFullscreen().catch(function(){});
+  });
+
+  var divider = document.getElementById("divider");
+  divider.addEventListener("mousedown", function (e) {
+    divider.classList.add("drag");
+    function move(ev) {
+      var rect = wrap.getBoundingClientRect();
+      var pct = ((ev.clientX - rect.left) / rect.width) * 100;
+      if (!swapped) basis = Math.min(85, Math.max(15, pct));
+      else basis = Math.min(85, Math.max(15, 100 - pct));
+      applyBasis();
+    }
+    function up() {
+      divider.classList.remove("drag");
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+    }
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+    e.preventDefault();
+  });
+})();
+</script>
+</body>
+</html>
