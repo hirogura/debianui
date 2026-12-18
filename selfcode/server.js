@@ -1180,6 +1180,17 @@ function detectDesktopSession() {
   return null;
 }
 
+// 検出したデスクトップセッション環境のうち、GUI を必要とするツール（opencode v2 など）に
+// 必要なキーを返す。selfcode が systemd (root) で動いていて DISPLAY を持たない場合に使う。
+function desktopSessionEnv() {
+  const session = detectDesktopSession();
+  if (!session) return {};
+  const keys = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_DATA_DIRS"];
+  const out = {};
+  for (const k of keys) if (session.env[k]) out[k] = session.env[k];
+  return out;
+}
+
 // 検出したセッション環境を ~/.hermes/desktop-env に書き出し、起動スクリプトから読めるようにする。
 async function writeHermesDesktopSession(session) {
   if (!session) return;
@@ -1392,7 +1403,7 @@ app.post("/api/opencode/upgrade", async (req, res, next) => {
       const r = await runContainer(["sh", "-c", script], { timeoutMs: 300000 });
       output = r.stdout.toString("utf8");
     } else {
-      const env = { ...process.env };
+      const env = { ...desktopSessionEnv(), ...process.env };
       if (!env.HOME) env.HOME = os.homedir();
       const r = await runOut("sh", ["-c", script], 300000, { env });
       output = (r.out || "") + (r.err || "");
@@ -3726,7 +3737,10 @@ const TERM_BUF_MAX = 512 * 1024; // 再接続時の再送分として保持す�
 const TERM_WELCOME = "\r\n\x1b[90m— selfcode terminal (opencode も使えます、Shift+dragで選択 → 右クリックでコピー/貼り付け) —\x1b[0m\r\n";
 
 function makeShellEnv() {
-  const env = { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor" };
+  // systemd 上の selfcode は DISPLAY / WAYLAND_DISPLAY を持たないため、デスクトップセッションから引き継ぐ
+  // （opencode v2 は Wayland/X11 接続が無いと起動できない）。コンテナ内ターミナルには渡さない。
+  const sessionEnv = containerCtx ? {} : desktopSessionEnv();
+  const env = { ...sessionEnv, ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor" };
   // systemd サービス等では $HOME が未設定の場合があるため補完する（git config --global などが動くように）
   if (!env.HOME) env.HOME = os.homedir();
   const termHome = TERM_USER ? userHomeOf(TERM_USER) : null;
