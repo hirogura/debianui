@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.1")
+app = FastAPI(title="debian-UI", version="v1.1.2")
 
 
 @app.middleware("http")
@@ -4651,10 +4651,17 @@ OPENCODE_DESKTOP_SERVE_PORT = 3379
 
 def _as_user_cmd(username: str, cmd: str) -> str:
     """指定ユーザーとしてコマンドを実行する。"""
-    base = f"sudo -u {shlex.quote(username)} {cmd}"
     if IS_ROOT:
-        return base
-    return f"sudo {base}"
+        return f"sudo -u {shlex.quote(username)} {cmd}"
+    # すでにそのユーザーとして動いている場合は sudo 不要 (パスワードなし sudo が
+    # 無い環境で無駄なパスワード要求を避ける。ユーザーサービスで稼働中など)。
+    try:
+        current_user = pwd.getpwuid(os.getuid()).pw_name
+    except (KeyError, OSError):
+        current_user = ""
+    if username and username == current_user:
+        return cmd
+    return f"sudo -u {shlex.quote(username)} {cmd}"
 
 
 def _opencode_service_owner() -> tuple[str, str]:
@@ -5989,6 +5996,11 @@ async def _setup_tiger_desktop_novnc(username: str, home: str, uid: int,
         if is_w0:
             # 画面共有ダイアログの許可を記憶させ、2回目以降は自動接続にする
             args += ["-RememberDisplayChoice", "Always"]
+        elif binary_name.startswith("x0"):
+            # x0vncserver / x0tigervncserver は Perl ラッパーで既定ではデーモン化
+            # (fork して親が終了) するため、systemd-run --collect 管理下では
+            # 親終了時のクリーンアップで子プロセスも消えてしまう。-fg で固定する。
+            args += ["-fg"]
         setenv_args = " ".join(
             shlex.quote(f"--setenv={arg}") for arg in env_args)
         cmdline = " ".join(shlex.quote(arg) for arg in args)
@@ -6892,8 +6904,8 @@ async def _bing_wp_status() -> dict:
             f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{pw.pw_uid}/bus"
         )
         r = await run_cmd(
-            f"sudo -u {shlex.quote(username)} env {env} "
-            "gsettings get org.gnome.desktop.background picture-uri 2>/dev/null",
+            _as_user_cmd(username,
+                         f"env {env} gsettings get org.gnome.desktop.background picture-uri 2>/dev/null"),
             timeout=10,
         )
         if r["returncode"] == 0:
