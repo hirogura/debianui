@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">debian-UI<span class="logo-version">v1.0.0</span></span>
+        <span class="logo-text">debian-UI<span class="logo-version">v1.1.0</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -829,6 +829,24 @@
     <section id="tab-apps" class="tab-content">
       <h1>アプリ/設定</h1>
       <div id="apps-status-msg" class="status-msg"></div>
+
+      <h2>デスクトップ環境</h2>
+      <div class="stat-card" style="margin-bottom:1rem;">
+        <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;">
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span style="font-weight:600;">Xfce デスクトップ環境 (最小構成)</span>
+              <span id="desktop-env-badge"><span class="badge badge-other">確認中...</span></span>
+            </div>
+            <div class="muted" style="font-size:0.78rem;">軽量な Xfce + LightDM (ログイン画面) に、日本語フォントと日本語入力 (fcitx5 / Mozc)、電源管理 (polkitd / pkexec)、xfce4-terminal、GRUB 待機時間 1 秒、ごみ箱 (gvfs / thunar-volman)、主ユーザーでの自動ログインまでをまとめて導入します (<a href="https://hirogura.com/post/79878" target="_blank" rel="noopener noreferrer">参考記事</a>)。導入はターミナルで実行され、成功後に再起動します。</div>
+            <div class="muted" id="desktop-env-detail" style="font-size:0.78rem;"></div>
+          </div>
+        </div>
+        <div id="desktop-env-status" class="status-msg"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-primary" id="btn-desktop-env-install" onclick="installDesktopEnvironment()">インストール</button>
+        </div>
+      </div>
 
       <h2>アプリのインストール</h2>
       <div class="stat-card" style="margin-bottom:1rem;">

@@ -3727,6 +3727,7 @@ const APPS_INSTALL_DEFS = [
 ];
 
 async function loadAppsPage() {
+  await loadDesktopEnvironment();
   await loadAppsStatus();
   await loadAppsShortcuts();
   await loadVentoyUI();
@@ -4070,6 +4071,107 @@ async function installSelectedApps() {
   const b64 = btoa(unescape(encodeURIComponent(script)));
   const cmd = `printf '%s' '${b64}' | base64 -d > /tmp/debianui-app-install.sh && bash /tmp/debianui-app-install.sh; rm -f /tmp/debianui-app-install.sh`;
   sendToTerminal(cmd, 'ターミナルでアプリのインストールを開始します');
+}
+
+// --- デスクトップ環境 (Xfce + LightDM + 日本語入力ほか) ---
+async function loadDesktopEnvironment() {
+  const badgeEl = document.getElementById('desktop-env-badge');
+  const detailEl = document.getElementById('desktop-env-detail');
+  if (!badgeEl) return;
+  try {
+    const resp = await fetch('/api/apps/desktop/status');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    const yn = (v) => v ? '導入済み' : '未導入';
+    const lines = [
+      `Xfce: ${yn(data.xfce)} / LightDM: ${yn(data.lightdm)}${data.lightdm ? ` (サービス: ${data.lightdm_enabled ? '有効' : '無効'})` : ''}`,
+      `日本語入力 (fcitx5 / Mozc): ${yn(data.japanese_input)} / ターミナル (xfce4-terminal): ${yn(data.terminal)}`,
+      `電源管理 (polkitd / pkexec): ${yn(data.power_management)} / ごみ箱 (gvfs): ${yn(data.trash)}`,
+      `GRUB 待機時間: ${data.grub_timeout === null || data.grub_timeout === undefined ? '未設定' : `${data.grub_timeout} 秒`}`,
+      `自動ログイン: ${data.autologin_user ? `${data.autologin_user} で設定済み` : '未設定'} / 主ユーザー: ${data.primary_user || '-'}`,
+      `起動ターゲット: ${data.default_target_graphical ? 'graphical.target' : 'その他 (非グラフィカル)'}`,
+    ];
+    if (detailEl) detailEl.innerHTML = lines.map(escapeHtml).join('<br>');
+    badgeEl.innerHTML = data.installed
+      ? '<span class="badge badge-active">導入済み</span>'
+      : '<span class="badge badge-other">未導入</span>';
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">状態不明</span>';
+    if (detailEl) detailEl.innerHTML = `状態取得エラー: ${escapeHtml(e.message)}`;
+  }
+}
+
+function buildDesktopEnvInstallScript() {
+  // 参考: hirogura.com/post/79878「最小限のデスクトップと日本語入力を追加」+「自動ログイン」
+  const lines = [
+    '#!/bin/bash',
+    'set -u',
+    'overall=0',
+    'PRIMARY_USER="$(id -un)"',
+    'step() { echo ""; echo "----- $1 -----"; }',
+    'run() { "$@"; rc=$?; if [ $rc -ne 0 ]; then echo "[失敗] exit=$rc: $*"; overall=1; fi; return $rc; }',
+    'echo "=== debian-UI デスクトップ環境インストール開始: $(date) ==="',
+    'echo "対象ユーザー (自動ログイン): $PRIMARY_USER"',
+    '',
+    'step "パッケージリスト更新"',
+    'run sudo apt-get update',
+    '',
+    'step "Xfce / LightDM / 日本語入力のインストール (--no-install-recommends)"',
+    'run sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4 xfdesktop4 desktop-base lightdm lightdm-gtk-greeter xserver-xorg-core xserver-xorg-input-libinput xserver-xorg-video-fbdev dbus-x11 fonts-noto-cjk fcitx5 fcitx5-mozc fcitx5-config-qt im-config',
+    'run sudo systemctl set-default graphical.target',
+    'run sudo systemctl enable lightdm',
+    '',
+    'step "日本語入力を既定にする (fcitx5)"',
+    'im-config -n fcitx5 || true',
+    '',
+    'step "電源管理 (polkitd / pkexec)"',
+    'run sudo apt-get install -y polkitd pkexec',
+    '',
+    'step "ターミナル (xfce4-terminal)"',
+    'run sudo apt-get install -y xfce4-terminal',
+    'if [ -x /usr/bin/xfce4-terminal.wrapper ]; then sudo update-alternatives --set x-terminal-emulator /usr/bin/xfce4-terminal.wrapper || true; fi',
+    '',
+    'step "GRUB 待機時間 1 秒"',
+    "if sudo grep -q '^GRUB_TIMEOUT=' /etc/default/grub 2>/dev/null; then sudo sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=1/' /etc/default/grub; else echo 'GRUB_TIMEOUT=1' | sudo tee -a /etc/default/grub >/dev/null; fi",
+    'run sudo update-grub',
+    '',
+    'step "ごみ箱 (gvfs / thunar-volman)"',
+    'run sudo apt-get install -y gvfs thunar-volman',
+    '',
+    'step "自動ログイン (LightDM / $PRIMARY_USER)"',
+    'run sudo mkdir -p /etc/lightdm/lightdm.conf.d',
+    "printf '[Seat:*]\\nautologin-user=%s\\nautologin-user-timeout=0\\n' \"$PRIMARY_USER\" | sudo tee /etc/lightdm/lightdm.conf.d/20-autologin.conf >/dev/null",
+    'run sudo groupadd -f autologin',
+    'run sudo usermod -aG autologin "$PRIMARY_USER"',
+    'if grep -q "^autologin-user=$PRIMARY_USER" /etc/lightdm/lightdm.conf.d/20-autologin.conf 2>/dev/null; then echo "[OK] 自動ログイン設定"; else echo "[失敗] 自動ログイン設定ファイルを確認してください"; overall=1; fi',
+    '',
+    'echo ""',
+    'if [ $overall -eq 0 ]; then',
+    '  echo "=== 完了: $(date) ==="',
+    '  echo "再起動します..."',
+    '  sudo reboot',
+    'else',
+    '  echo "=== 一部失敗しました。再起動はしません (上のログを確認してください) ==="',
+    'fi',
+    'exit $overall',
+  ];
+  return lines.join('\n');
+}
+
+async function installDesktopEnvironment() {
+  const statusEl = document.getElementById('desktop-env-status');
+  const btn = document.getElementById('btn-desktop-env-install');
+  if (!confirm('デスクトップ環境をインストールしますか？\n\n・Xfce + LightDM、日本語フォント / fcitx5 (Mozc)\n・電源管理 (polkitd / pkexec)、xfce4-terminal\n・GRUB 待機時間 1 秒、ごみ箱 (gvfs)\n・主ユーザーでの自動ログイン (LightDM)\n\nターミナルに移行して実行します。成功した場合はそのまま再起動します (ブラウザとの接続は切断されます)。')) return;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.textContent = 'ターミナルに移行してインストールを開始します。進捗はターミナルで確認できます。';
+  }
+  if (btn) btn.disabled = true;
+  const script = buildDesktopEnvInstallScript();
+  const b64 = btoa(unescape(encodeURIComponent(script)));
+  const cmd = `printf '%s' '${b64}' | base64 -d > /tmp/debianui-desktop-install.sh && bash /tmp/debianui-desktop-install.sh; rm -f /tmp/debianui-desktop-install.sh`;
+  sendToTerminal(cmd, 'ターミナルでデスクトップ環境のインストールを開始します');
+  setTimeout(() => { if (btn) btn.disabled = false; }, 3000);
 }
 
 // --- デスクトップショートカット ---

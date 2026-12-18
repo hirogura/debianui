@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.0.0")
+app = FastAPI(title="debian-UI", version="v1.1.0")
 
 
 @app.middleware("http")
@@ -4132,6 +4132,59 @@ async def apps_install(req: Request):
     success = all(v["success"] for v in results.values())
     summary = ", ".join(f"{APP_LABELS[k]}: {'OK' if v['success'] else 'NG'}" for k, v in results.items())
     return {"success": success, "results": results, "message": summary}
+
+
+# --- デスクトップ環境 (Xfce + LightDM + 日本語入力) の状態 ---
+# 参考: hirogura.com/post/79878「最小限のデスクトップと日本語入力を追加」+「自動ログイン」。
+# 導入自体は重い apt 処理のため、他のアプリと同様にターミナルからスクリプトで実行する。
+@app.get("/api/apps/desktop/status")
+async def desktop_env_status():
+    """Xfce / LightDM / 日本語入力 / 電源管理 / ターミナル / ごみ箱 / GRUB / 自動ログインの状態を返す。"""
+    username, _home, _shell = get_primary_user()
+    xfce, lightdm_pkg, mozc, gvfs_pkg, terminal_pkg, polkit_pkg = await asyncio.gather(*[
+        _dpkg_installed_status("xfce4"),
+        _dpkg_installed_status("lightdm"),
+        _dpkg_installed_status("fcitx5-mozc"),
+        _dpkg_installed_status("gvfs"),
+        _dpkg_installed_status("xfce4-terminal"),
+        _dpkg_installed_status("polkitd"),
+    ])
+    en_lightdm, default_target = await asyncio.gather(
+        run_cmd("systemctl is-enabled lightdm 2>/dev/null", timeout=5),
+        run_cmd("systemctl get-default 2>/dev/null", timeout=5),
+    )
+    grub_timeout = None
+    try:
+        with open("/etc/default/grub", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r"^GRUB_TIMEOUT=(-?\d+)", line.strip())
+                if m:
+                    grub_timeout = int(m.group(1))
+    except OSError:
+        pass
+    autologin_user = ""
+    try:
+        with open("/etc/lightdm/lightdm.conf.d/20-autologin.conf", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r"^autologin-user=(.+)$", line.strip())
+                if m:
+                    autologin_user = m.group(1).strip()
+    except OSError:
+        pass
+    return {
+        "installed": xfce["installed"] and lightdm_pkg["installed"],
+        "primary_user": username,
+        "xfce": xfce["installed"],
+        "lightdm": lightdm_pkg["installed"],
+        "lightdm_enabled": en_lightdm["stdout"].strip() == "enabled",
+        "default_target_graphical": default_target["stdout"].strip() == "graphical.target",
+        "japanese_input": mozc["installed"],
+        "terminal": terminal_pkg["installed"],
+        "power_management": polkit_pkg["installed"],
+        "trash": gvfs_pkg["installed"],
+        "grub_timeout": grub_timeout,
+        "autologin_user": autologin_user,
+    }
 
 
 # --- デスクトップショートカット (.desktop をデスクトップへコピー) ---

@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.0.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.0 の主な変更点
+
+- 「アプリ/設定」の一番上に「デスクトップ環境」カードを追加しました (参考: https://hirogura.com/post/79878)。「インストール」ボタンで、軽量な Xfce + LightDM、日本語フォントと日本語入力 (fcitx5 / Mozc、`im-config` で既定化)、電源管理 (polkitd / pkexec)、xfce4-terminal (既定ターミナルに設定)、GRUB 待機時間 1 秒、ごみ箱 (gvfs / thunar-volman)、主ユーザーでの LightDM 自動ログインまでをターミナルでまとめて導入し、成功後に再起動します。カードには各項目の導入状態 (`GET /api/apps/desktop/status`) を表示します。
 
 ## v1.0.0 の主な変更点 (ubuntu-UI v6.7.0 からの移植)
 
@@ -33,6 +37,7 @@ Webベースのサーバー管理ツール (現在のバージョン: **v1.0.0**
 | リモート操作 | VNCで接続 (noVNC) と、同梱の SelfRDP の IronRDP WASM クライアントによる RDP 接続を内蔵。RDP はこの PC (127.0.0.1:3389) 専用。未導入時はターミナルでインストール |
 | バックアップ/復元 | `/iso` 内の Clonezilla Live ISO をループバックブートして無人実行するパーティション単位のバックアップ・復元 |
 | Timeshift | rsync/btrfs モードでのスナップショット作成・一覧・削除・復元、除外フォルダ設定、cronによるスケジュール設定。インストールもWebから実施可能 |
+| デスクトップ環境 | 「アプリ/設定」の先頭カード。Xfce + LightDM、日本語入力 (fcitx5/Mozc)、電源管理、xfce4-terminal、GRUB 待機時間 1 秒、ごみ箱、自動ログインをターミナルでまとめて導入し、成功後に再起動。導入状態を表示 |
 | アプリ/設定 | Google Chrome / Microsoft Edge / Thunderbird / LibreOffice / VLC / SSH のインストール、Bing壁紙の自動取得・設定 (同梱スクリプト + cron)、デスクトップショートカットの作成、Ventoy-UI の導入・起動、ノートPCの蓋閉じスリープ抑止の設定、セキュリティ（SSHをTailnet内限定に変更 / SSHを無効化） |
 | AIブラウザ | OpenCode Desktop の導入 (公式 CLI + Desktop `.deb`、Tailscale Serve の HTTPS:3379 でテールネット内のみ公開)、「noVNC同時表示」・「SelfRDP同時表示」・「最小化で起動する」に対応 |
 | スピードテスト | Ookla 公式 Speedtest CLI のインストールと、日本のサーバーでの回線速度計測 |
