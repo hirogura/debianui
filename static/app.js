@@ -2593,6 +2593,15 @@ document.addEventListener('fullscreenchange', notifyVncResize);
 // 127.0.0.1:5910 の VNC サーバー起動を冪等に行うため、RDP サーバーの
 // 設定や SelfRDP の導入は不要で、パスワードも毎回入力しなくてよい。
 // 表示は同一オリジンの noVNC (vnc.html) を iframe に埋め込む。
+// VNC サーバーの導入に sudo パスワードが必要な場合 (パスワードなし sudo が
+// 使えない環境) は、Web ターミナルで導入してもらうよう案内する。
+function handleVncNeedTerminal(data) {
+  if (!data || !data.need_terminal || !data.terminal_command) return false;
+  if (!confirm(`${data.message || 'VNC サーバーの導入が必要です。'}\n\nターミナルで以下のコマンドを実行します (sudo パスワードの入力が必要です)。完了したら再度接続してください。\n\n${data.terminal_command}`)) return true;
+  sendToTerminal(data.terminal_command + "; echo '[debian-UI] VNC サーバーの導入が完了しました。「リモート操作」タブで再度接続してください。'", 'ターミナルで VNC サーバーの導入を開始します (sudo パスワードを入力してください)');
+  return true;
+}
+
 async function connectRemoteDesktopVnc() {
   const connectBtn = document.getElementById('btn-vnc-connect');
   if (vncConnected) return;
@@ -2602,6 +2611,7 @@ async function connectRemoteDesktopVnc() {
     const resp = await fetch('/api/remotedesktop/novnc-setup', { method: 'POST' });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (!data.success && handleVncNeedTerminal(data)) return;
     if (!data.success) throw new Error(data.message || 'VNCの準備に失敗しました');
 
     // パスワードは URL のクエリ (サーバーログに残る) ではなくフラグメントで渡す
@@ -4724,6 +4734,7 @@ async function setupOpenCodeNovncScreen() {
     const resp = await fetch('/api/opencode-desktop/novnc-setup', { method: 'POST' });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (!data.success && handleVncNeedTerminal(data)) return;
     if (!data.success) throw new Error(data.message || 'noVNCの準備に失敗しました');
     const url = location.origin + '/static/novnc-screen.html';
     if (el) {

@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.0")
+app = FastAPI(title="debian-UI", version="v1.1.1")
 
 
 @app.middleware("http")
@@ -5881,9 +5881,30 @@ def _krfb_first_time(home: str) -> bool:
 _APT_UPDATE_DONE = False
 
 
+def _vnc_need_terminal(r: dict, what: str) -> dict:
+    """sudo パスワードが必要で自動導入できない場合の応答 (ターミナル導入へ誘導する)。"""
+    return {"success": False, "need_terminal": True,
+            "terminal_command": r.get("terminal_command", ""),
+            "message": f"{what} の導入には sudo パスワードが必要です。"
+                       "ターミナルで導入してから再試行してください。"}
+
+
 async def _apt_install_desktop_novnc(packages: list[str]) -> dict:
-    """apt で VNC サーバー用パッケージを導入する (初回のみ呼ばれる)。"""
+    """apt で VNC サーバー用パッケージを導入する (初回のみ呼ばれる)。
+
+    root 以外でパスワードなし sudo が使えない環境 (ユーザーサービスで
+    稼働中など) では sudo が対話なしで失敗するため、Web ターミナルでの
+    導入に切り替えられるよう need_terminal + terminal_command を返す。
+    """
     global _APT_UPDATE_DONE
+    if not IS_ROOT:
+        sudo_ok = await run_cmd("sudo -n true 2>/dev/null", timeout=10)
+        if sudo_ok["returncode"] != 0:
+            cmd = ("sudo apt-get update && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "
+                   "--no-install-recommends " + " ".join(packages))
+            return {"returncode": -1, "stdout": "",
+                    "stderr": "sudo: パスワードが必要です",
+                    "need_terminal": True, "terminal_command": cmd}
     if not _APT_UPDATE_DONE:
         await run_cmd(_sudo("apt-get update"), timeout=300)
         _APT_UPDATE_DONE = True
@@ -6080,6 +6101,8 @@ async def _setup_krfb_desktop_novnc(username: str, home: str, uid: int,
 
     if not _qt_wayland_ready():
         r = await _apt_install_desktop_novnc(["qt6-wayland"])
+        if r.get("need_terminal"):
+            return _vnc_need_terminal(r, "qt6-wayland")
         if not _qt_wayland_ready():
             detail = ((r["stderr"] or r["stdout"] or "").strip())[-300:]
             return {"success": False,
@@ -6385,6 +6408,15 @@ async def _setup_desktop_novnc() -> dict:
                 krfb_binary = shutil.which("krfb") or (
                     "/usr/bin/krfb" if os.path.isfile("/usr/bin/krfb") else None)
                 if not krfb_binary:
+                    if r.get("need_terminal") or r2.get("need_terminal"):
+                        pkgs = list(dict.fromkeys(
+                            ["tigervnc-scraping-server", "tigervnc-tools"]
+                            + list(PORTALVNC_DEPS_PACKAGES) + ["krfb", "qt6-wayland"]))
+                        return _vnc_need_terminal(
+                            {"terminal_command":
+                             "sudo apt-get update && sudo env DEBIAN_FRONTEND=noninteractive "
+                             "apt-get install -y --no-install-recommends " + " ".join(pkgs)},
+                            "VNC サーバー (TigerVNC / ポータルブリッジ依存 / KRfb)")
                     detail = ((r2["stderr"] or r2["stdout"] or "").strip())[-300:]
                     return {"success": False,
                             "message": "VNC サーバーの導入に失敗しました。"
@@ -6407,6 +6439,8 @@ async def _setup_desktop_novnc() -> dict:
             r = await _apt_install_desktop_novnc(
                 ["tigervnc-scraping-server", "tigervnc-tools"])
             tiger_binary, tiger_name = _tiger_vnc_binary(False)
+            if not tiger_binary and r.get("need_terminal"):
+                return _vnc_need_terminal(r, "TigerVNC (x0vncserver)")
             if not tiger_binary:
                 detail = ((r["stderr"] or r["stdout"] or "").strip())[-300:]
                 return {"success": False,
