@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.7**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.8**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.8 の主な変更点
+
+- swap パーティションがルートの後ろにある環境でも「ISOパーティションを作成予約」ができるようにしました。「/iso 状態」カードのチェックで、予約時に末尾の swap パーティションを削除 (swapoff・fstab 除去) し、再起動後に同じ容量の `/swapfile` を作成して fstab に登録します (`reserve.sh --replace-swap-partition`)。従来は「縮小対象の後ろにパーティションがあります」で失敗していました。
 
 ## v1.1.7 の主な変更点
 

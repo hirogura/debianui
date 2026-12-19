@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.7")
+app = FastAPI(title="debian-UI", version="v1.1.8")
 
 
 @app.middleware("http")

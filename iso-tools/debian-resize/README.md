@@ -31,6 +31,8 @@ initramfs が行うため、再起動の実行タイミングはユーザー自�
   (`reserve.sh` が生成方式を自動判定します。Debian 13 の既定である initramfs-tools に加え、dracut 環境にも対応)
 - ルートファイルシステムが **ext4**
 - ディスクが **GPT** で、ルートパーティションが**ディスク最後尾のパーティション**
+  (ルートの後ろが swap パーティションのみの場合は `--replace-swap-partition` を付けてください。
+   予約時に swap パーティションを削除し、再起動後に同じ容量の `/swapfile` を作成します)
 - LUKS / Btrfs / XFS ルートではない
 - LVM の場合: VG の PV が1つで、その PV が GPT パーティションであること。
   スナップショット / シンプールのある VG は対象外。他の LV がある場合は、
@@ -85,6 +87,13 @@ sudo ./reserve.sh 10G
 swapファイル (例: `/swapfile`) がある場合は原則そのまま。
 大きく縮めたい場合のみ `--drop-swapfile` を付けてください (fstabを修正します)。
 
+ルートの後ろに swap パーティションがある場合は、そのままでは予約できません。
+`--replace-swap-partition` を付けると、initramfs 検証後に swap パーティションを
+削除 (swapoff し、fstab の該当行も除去。バックアップは予約手順で取得済み) し、
+再起動後に `debian-isopart-swapfile.service` が同じ容量の `/swapfile` を作成して
+fstab に登録します (縮小後のルートに swap ファイル分の空きが必要です)。
+なお休止状態 (スワップへの suspend) はこの方式では使えません。
+
 ### 3. 再起動する
 
 ```sh
@@ -126,6 +135,8 @@ ls /etc/debian-isopart/   # job が消えていること
   `--drop-swapfile` (swapファイル削除)、`sudo e4defrag /` (断片化解消で最小サイズを下げる) も検討してください。
 
 - 再起動前に中止: `sudo ./reserve.sh --cancel`
+  (`--replace-swap-partition` 使用時は swap パーティション削除済みの場合があるため、
+   中止しても次回起動時に `/swapfile` が作成されます)
 - 縮小前の検証に失敗した場合はパーティションを一切変更せず、
   `/etc/debian-isopart/job.failed` に退避され、通常起動します。
   理由は `/var/log/debian-isopart.log` に記録されます。

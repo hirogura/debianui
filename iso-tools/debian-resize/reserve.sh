@@ -12,6 +12,9 @@
 # 使い方:
 #   sudo ./reserve.sh 10G            # 10GiB の ISO パーティションを予約
 #   sudo ./reserve.sh 10G --drop-swapfile
+#   sudo ./reserve.sh 10G --replace-swap-partition
+#        # ルートの後ろにある swap パーティションを削除し、再起動後に
+#        # 同じ容量の /swapfile を作成して swap 方式を移行する
 #   sudo ./reserve.sh --dry-run 10G  # 計画だけ表示 (何もしない)
 #   sudo ./reserve.sh --cancel       # 予約を取り消す (縮小前のみ)
 #
@@ -53,6 +56,10 @@ usage() {
     --dry-run          計画だけ表示して終了
     --drop-swapfile    /etc/fstab の swap ファイルを削除してから予約
                        (無い場合は FS がその分小さくできないことがある)
+    --replace-swap-partition
+                       ルート (PV) の後ろにある swap パーティションを削除し、
+                       再起動後に同じ容量の /swapfile を作成して fstab に登録する
+                       (swap パーティションが後ろにあると予約できない場合用)
     --cancel           予約 (job) を削除。縮小が始まる前にのみ有効
     --yes              最終確認プロンプトを省略 (スクリプト実行用)
     -h, --help         この表示
@@ -82,12 +89,13 @@ parse_size() {
 }
 
 main() {
-    local size_arg="" dry_run=0 drop_swap=0 cancel=0 yes_flag=0
+    local size_arg="" dry_run=0 drop_swap=0 replace_swap_part=0 cancel=0 yes_flag=0
     while (($#)); do
         case "$1" in
             -h|--help) usage; exit 0 ;;
             --dry-run) dry_run=1 ;;
             --drop-swapfile) drop_swap=1 ;;
+            --replace-swap-partition) replace_swap_part=1 ;;
             --cancel) cancel=1 ;;
             --yes) yes_flag=1 ;;
             -*) die "不明なオプション: $1" ;;
@@ -104,6 +112,9 @@ main() {
         rm -f "$JOB_FILE"
         echo "予約を取り消しました (縮小はまだ実行されていません)。"
         echo "initramfs フックは残りますが、job が無いので次回起動では何もしません。"
+        if [[ -f "$JOB_DIR/swapfile.bytes" ]]; then
+            echo "swap パーティションは削除済みのため、次回起動時に /swapfile が作成されます (debian-isopart-swapfile サービス)。"
+        fi
         exit 0
     fi
 
@@ -226,14 +237,36 @@ main() {
     BLOCK_SIZE=$(stat -f -c %S /)
 
     # ルートがディスク最後のパーティションであること (開始順ではなく終端順)
-    local ROOT_END=$((ROOT_START + ROOT_SECTORS - 1)) pdir pname psize pend
+    # 例外: 後ろにあるのが swap パーティションのみで --replace-swap-partition 指定時だけ、
+    # 予約の確定時にそれらを削除し、再起動後に swap ファイルへ置き換える (後述)。
+    local ROOT_END=$((ROOT_START + ROOT_SECTORS - 1)) pdir pname pend pfstype
+    local -a TRAILING_SWAP_NODES=() TRAILING_SWAP_NUMS=()
+    local TRAILING_SWAP_BYTES=0 pnum
     for pdir in /sys/block/$DISK_NAME/*/; do
         [[ -f "$pdir/size" && -f "$pdir/start" ]] || continue
         pname=$(basename "$pdir")
         [[ "$pname" == "${DISK_NAME}p"* || "$pname" == "${DISK_NAME}"[0-9]* ]] || continue
         pend=$(( $(cat "$pdir/start") + $(cat "$pdir/size") - 1 ))
-        ((pend <= ROOT_END)) || die "縮小対象 ($PART_NAME) の後ろにパーティション $pname があります。後半に ISO を作れません"
+        ((pend <= ROOT_END)) && continue
+        pfstype=$(lsblk -ndo FSTYPE "/dev/$pname" 2>/dev/null | head -1)
+        if [[ "$pfstype" == "swap" ]]; then
+            pnum="${pname#$DISK_NAME}"; pnum="${pnum#p}"
+            TRAILING_SWAP_NODES+=("/dev/$pname")
+            TRAILING_SWAP_NUMS+=("$pnum")
+            TRAILING_SWAP_BYTES=$((TRAILING_SWAP_BYTES + $(cat "$pdir/size") * SECTOR_SIZE))
+        else
+            die "縮小対象 ($PART_NAME) の後ろにパーティション $pname (FSTYPE=${pfstype:-不明}) があります。後半に ISO を作れません"
+        fi
     done
+    if ((${#TRAILING_SWAP_NODES[@]} > 0)) && ((replace_swap_part == 0)); then
+        die "縮小対象 ($PART_NAME) の後ろに swap パーティション ${TRAILING_SWAP_NODES[*]} があります。--replace-swap-partition を付けると、予約時にそれらを削除して再起動後に同じ容量の /swapfile を作成します"
+    fi
+    # /swapfile 方式に置き換える容量 (MiB 単位に切り捨て)
+    local SWAPFILE_BYTES=0
+    if ((${#TRAILING_SWAP_NODES[@]} > 0)); then
+        SWAPFILE_BYTES=$((TRAILING_SWAP_BYTES / 1024 / 1024 * 1024 * 1024))
+        ((SWAPFILE_BYTES > 0)) || die "swap パーティションの容量を特定できませんでした"
+    fi
     if lsblk -rno NAME,LABEL "$DISK" | awk -v l="$ISO_LABEL" '$2 == l' | grep -q .; then
         die "ラベル「$ISO_LABEL」のパーティションが既に存在します"
     fi
@@ -263,6 +296,16 @@ main() {
         ROOT_NEW_BLOCKS=$((ROOT_NEW_BYTES / BLOCK_SIZE))
     fi
     ((ISO_END <= DISK_SECTORS - 34)) || die "ディスク後端 (GPT バックアップ領域) に収まりません"
+
+    # swap パーティションを swap ファイルに置き換える場合、縮小後のルートに
+    # swap ファイル分の空き (と余裕) が残ることを確認する
+    if ((SWAPFILE_BYTES > 0)); then
+        local ROOT_USED_BYTES
+        ROOT_USED_BYTES=$(df -B1 --output=used / | tail -1)
+        if ((ROOT_NEW_BYTES - ROOT_USED_BYTES < SWAPFILE_BYTES + 512 * 1024 * 1024)); then
+            die "swap ファイル ($(human $SWAPFILE_BYTES)) を置く空きが縮小後のルートに不足します (縮小後サイズ $(human $ROOT_NEW_BYTES) - 使用量 $(human $ROOT_USED_BYTES))。ISO サイズを小さくするか、不要なファイルを削除してから再実行してください"
+        fi
+    fi
 
     # swap ファイルを落とす場合のみ、見積もる前に削除する (明示オプション時だけ)
     if ((drop_swap)) && [[ -n "$SWAP_SRC" && -f "$SWAP_SRC" ]]; then
@@ -338,6 +381,10 @@ main() {
     fi
     echo "作成する ISO      : 後半 ${ISO_START}s-${ISO_END}s ($(human $((ISO_SECTORS * SECTOR_SIZE))), ext4 ラベル: $ISO_LABEL)"
     echo "マウント先 (次回)  : $ISO_MOUNT (fstab に UUID で登録)"
+    if ((SWAPFILE_BYTES > 0)); then
+        echo "swap の置き換え   : swap パーティション ${TRAILING_SWAP_NODES[*]} を予約確定時に削除し、"
+        echo "                    再起動後に同じ容量 $(human $SWAPFILE_BYTES) の /swapfile を作成して fstab に登録します"
+    fi
     [[ -n "$SWAP_SRC" ]] && echo "swap ファイル       : $SWAP_SRC はそのまま残します (縮小の妨げになる場合は起動時に中止)"
     echo "=================================================="
 
@@ -451,6 +498,78 @@ main() {
     ((found == 1)) || die "/boot/initrd.img-* が見つかりません (initramfs-tools 環境ではありません)"
     ((ok == 1)) || die "initramfs の検証に失敗しました。job は書きません (まずフックを確認してください)"
 
+    # ---------- swap パーティションを swap ファイルへ置き換える場合 ----------
+    # initramfs の検証が済んだこの時点で、後ろの swap パーティションを削除する。
+    # (失敗しても job はまだ書かない。パーティションテーブルと fstab の
+    #  バックアップはバックアップ手順で取得済み。)
+    if ((SWAPFILE_BYTES > 0)); then
+        echo ">>> swap パーティションを削除して swap ファイル方式へ移行します..."
+        local swap_node swap_uuid
+        for swap_node in "${TRAILING_SWAP_NODES[@]}"; do
+            swap_uuid=$(blkid -s UUID -o value "$swap_node" 2>/dev/null || true)
+            swapoff "$swap_node" 2>/dev/null || true
+            if [[ -n "$swap_uuid" ]]; then
+                awk -v s="UUID=$swap_uuid" '$3 != "swap" || $1 != s' /etc/fstab > /etc/fstab.tmp && cat /etc/fstab.tmp > /etc/fstab && rm -f /etc/fstab.tmp
+            fi
+            awk -v s="$swap_node" '$3 != "swap" || $1 != s' /etc/fstab > /etc/fstab.tmp && cat /etc/fstab.tmp > /etc/fstab && rm -f /etc/fstab.tmp
+        done
+        sync
+        local si
+        for ((si = 0; si < ${#TRAILING_SWAP_NUMS[@]}; si++)); do
+            sfdisk --delete "$DISK" "${TRAILING_SWAP_NUMS[$si]}" \
+                || die "swap パーティション ${TRAILING_SWAP_NUMS[$si]} の削除に失敗しました"
+            echo "  swap パーティション ${TRAILING_SWAP_NUMS[$si]} (${TRAILING_SWAP_NODES[$si]}) を削除しました"
+        done
+        sync
+        partprobe "$DISK" 2>/dev/null || true
+
+        # 再起動後に /swapfile を作成するワンショットサービスを用意する
+        # (マーカーが消えたら ConditionPathExists で二度と動かない)
+        mkdir -p /usr/local/lib
+        cat > /usr/local/lib/debian-isopart-swapfile.sh <<'EOS'
+#!/bin/bash
+# debian-isopart: swap パーティション削除後に /swapfile を作成する (一回限り)
+set -u
+SIZE_FILE=/etc/debian-isopart/swapfile.bytes
+[ -f "$SIZE_FILE" ] || exit 0
+SIZE=$(cat "$SIZE_FILE" 2>/dev/null || true)
+if ! [[ "$SIZE" =~ ^[0-9]+$ ]] || ((SIZE <= 0)); then
+    echo "invalid swapfile size: $SIZE" >&2
+    exit 1
+fi
+if ! swapon --show=NAME -n 2>/dev/null | grep -qx '/swapfile'; then
+    if [ ! -f /swapfile ]; then
+        fallocate -l "$SIZE" /swapfile || exit 1
+        chmod 600 /swapfile || exit 1
+        mkswap /swapfile >/dev/null || exit 1
+    fi
+    grep -qs '^/swapfile[[:space:]]' /etc/fstab || printf '/swapfile none swap sw 0 0\n' >> /etc/fstab
+fi
+swapon /swapfile 2>/dev/null || true
+rm -f "$SIZE_FILE"
+EOS
+        chmod 0755 /usr/local/lib/debian-isopart-swapfile.sh
+        cat > /etc/systemd/system/debian-isopart-swapfile.service <<'EOU'
+[Unit]
+Description=debian-isopart: create swapfile after ISO partition reservation
+After=local-fs.target
+ConditionPathExists=/etc/debian-isopart/swapfile.bytes
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/debian-isopart-swapfile.sh
+
+[Install]
+WantedBy=multi-user.target
+EOU
+        printf '%s\n' "$SWAPFILE_BYTES" > "$JOB_DIR/swapfile.bytes"
+        chmod 0644 "$JOB_DIR/swapfile.bytes"
+        systemctl daemon-reload
+        systemctl enable debian-isopart-swapfile.service >/dev/null 2>&1 \
+            || die "swapfile 作成サービスの有効化に失敗しました"
+        echo "  再起動後に /swapfile ($(human $SWAPFILE_BYTES)) を作成します (debian-isopart-swapfile.service)"
+    fi
+
     # ---------- job を記録 (最後に書く: ここから先は次回起動で自動実行) ----------
     # ISO パーティション番号は空き番号の最小 (ルート番号+1 が空きとは限らない)
     local -A used_parts=()
@@ -488,6 +607,7 @@ SECTOR_SIZE=$SECTOR_SIZE
 ISO_PART=$ISO_PART
 ISO_START=$ISO_START
 ISO_SECTORS=$ISO_SECTORS
+SWAPFILE_BYTES=$SWAPFILE_BYTES
 ISO_LABEL=$ISO_LABEL
 ISO_MOUNT=$ISO_MOUNT
 EOF
@@ -506,6 +626,9 @@ EOF
         echo "  2. パーティションを縮小し、ディスク後半に ext4 (ラベル: $ISO_LABEL) を作成"
     fi
     echo "  3. /etc/fstab へ登録し、job を削除"
+    if ((SWAPFILE_BYTES > 0)); then
+        echo "再起動後に debian-isopart-swapfile サービスが /swapfile ($(human $SWAPFILE_BYTES)) を作成して swap を有効化します。"
+    fi
     echo "再起動してください。途中で電源を切らないでください。"
     echo "中止したい場合は再起動前に: sudo ./reserve.sh --cancel"
 }
