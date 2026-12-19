@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.8**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.9**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.9 の主な変更点
+
+- Debian ISO のループブートがクラシカル (テキスト) 画面になり途中で CD を見失う問題を修正しました。原因は、検出候補がテキスト版 `install.amd/initrd.gz` を使っていたためです (ISO 同梱の Graphical install は `install.amd/gtk/initrd.gz` を使用)。検出で gtk 版を優先し、カーネルパラメータも ISO 同梱エントリーと同じ `vga=788 --- quiet` に、後工程で ISO を再検索する `iso-scan/ask_second_pass=true` を追加しました。既に登録済みのエントリーは、削除して再追加するか新しい指定へ書き換えてください。
 
 ## v1.1.8 の主な変更点
 

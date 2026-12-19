@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.8")
+app = FastAPI(title="debian-UI", version="v1.1.9")
 
 
 @app.middleware("http")
@@ -7372,6 +7372,11 @@ _ISO_BOOT_CANDIDATES = [
     ("casper/vmlinuz.efi", "casper/initrd.lz", "casper"),
     ("live/vmlinuz", "live/initrd.img", "live"),
     ("live/vmlinuz.efi", "live/initrd.img", "live"),
+    # Debian インストーラは gtk 用 initrd がグラフィカル版。テキスト版 initrd.gz だけだと
+    # クラシカル (テキスト) 画面になり、途中で CD を見失うため gtk を優先する
+    # (ISO 同梱の grub.cfg の "Graphical install" も gtk/initrd.gz を使う)。
+    ("install.amd/vmlinuz", "install.amd/gtk/initrd.gz", "debian-installer"),
+    ("install.amd/gtk/vmlinuz", "install.amd/gtk/initrd.gz", "debian-installer"),
     ("install.amd/vmlinuz", "install.amd/initrd.gz", "debian-installer"),
 ]
 
@@ -7889,7 +7894,10 @@ def _build_iso_grub_entry(menu_label: str, iso_rel: str, vmlinuz: str, initrd: s
     elif boot_type == "casper":
         params = "boot=casper iso-scan/filename=$isofile quiet splash ---"
     elif boot_type == "debian-installer":
-        params = "iso-scan/filename=$isofile quiet"
+        # ask_second_pass: インストーラが後工程で ISO を再検索できるようにする
+        # (無いと途中でループバック先の ISO を見失うことがある)。
+        # vga=788 / --- は ISO 同梱 grub.cfg の Graphical install と同じ指定。
+        params = "iso-scan/filename=$isofile iso-scan/ask_second_pass=true vga=788 --- quiet"
     elif boot_type == "live":
         params = "boot=live iso-scan/filename=$isofile quiet splash"
     else:
