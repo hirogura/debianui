@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.10**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.11**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.11 の主な変更点
+
+- 「アプリ/設定」の「Xfce デスクトップ環境 (最小構成)」導入時に、fcitx5 の XIM フロントエンドで On The Spot スタイル (`~/.config/fcitx5/conf/xim.conf` に `UseOnTheSpot=True`) を有効化するようにしました。従来は Chrome 等の XIM アプリで変換中の文字が入力欄の外に表示され、インライン入力になりませんでした。既存の `xim.conf` がある場合はその行だけを書き換え、他の設定は保持します。
 
 ## v1.1.10 の主な変更点
 
