@@ -1396,6 +1396,8 @@ app.post("/api/opencode/upgrade", async (req, res, next) => {
     const script =
       'export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"; ' +
       `B="$(command -v ${bin} 2>/dev/null || echo ${bin})"; ` +
+      // Desktop の GUI バイナリ (rune) を解決した場合は CLI ではないため起動しない
+      '"$B" --version 2>/dev/null | grep -qi rune && { echo "[selfcode] $B は OpenCode Desktop (GUI) のため opencode CLI ではありません。ターミナルの「opencode」ボタンから CLI をインストールしてください"; exit 1; }; ' +
       '"$B" upgrade 2>&1; ' +
       'echo "---VERSION---"; "$B" --version 2>/dev/null | head -n 1';
     let output = "";
@@ -3350,6 +3352,28 @@ app.delete("/api/github/repos/:id", async (req, res, next) => {
 // 現在「入っている」コンテナ。null ならホスト上で操作する。
 let containerCtx = null; // { name, runtime, shell }
 
+// OpenCode Desktop (.deb 等) の /usr/bin/opencode は GUI アプリ (Rune 製) で CLI TUI ではない。
+// 同名バイナリを CLI と誤認すると「opencode」ボタンが GUI を起動してしまい、ターミナルに
+// "rune: no GPU: ..." というエラーが出る。--version の出力で判別する
+// (CLI: "opencode v2.x.y" / Desktop: "opencode-rune 2.x.y (stable)")。
+// 判定できない場合は従来どおり CLI として扱う。
+const opencodeDesktopBinCache = new Map();
+function isOpencodeDesktopBin(bin) {
+  let key = bin;
+  try {
+    const st = fs.statSync(bin);
+    key = bin + "|" + st.mtimeMs + "|" + st.size;
+  } catch {}
+  if (opencodeDesktopBinCache.has(key)) return opencodeDesktopBinCache.get(key);
+  let result = false;
+  try {
+    const out = execFileSync(bin, ["--version"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+    result = /rune/i.test(out);
+  } catch {}
+  opencodeDesktopBinCache.set(key, result);
+  return result;
+}
+
 // 実行バイナリを PATH と既知の絶対パスから探す。systemd サービスでは PATH に /snap/bin が
 // 含まれないことがあるため、snap 版 lxc なども見つけられるようにする。
 // pathStr を渡すとその PATH で判定する（ターミナルは makeShellEnv の PATH で起動するため、
@@ -3397,9 +3421,13 @@ function findBin(name, pathStr, extraHome) {
     for (const h of homes) candidates.push(path.join(h, ".local/bin/hermes"), path.join(h, ".hermes/bin/hermes"));
     candidates.push("/usr/local/bin/hermes", "/usr/bin/hermes");
   }
+  // opencode については Desktop の GUI バイナリを CLI として扱わない
+  // (Desktop のみの場合は「未インストール」扱いになり、CLI の導入フローに進む)
+  const isOpencodeName = path.basename(String(name)) === "opencode";
   for (const c of candidates) {
     try {
       fs.accessSync(c, fs.constants.X_OK);
+      if (isOpencodeName && isOpencodeDesktopBin(c)) continue;
       return c;
     } catch {}
   }
@@ -3975,7 +4003,12 @@ wss.on("connection", (ws, req) => {
         let found = false;
         try {
           // opencode は ~/.opencode/bin、Antigravity CLI (agy) / Copilot CLI は ~/.local/bin、kilo は ~/.kilo/bin にインストールされるため、インストール判定の PATH にも追加する
-          const { stdout } = await runContainer(["sh", "-c", 'export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$HOME/.kilo/bin:$PATH"; command -v ' + cmd], { timeoutMs: 8000 });
+          // opencode は Desktop の GUI バイナリ (rune) と同名のため、--version で CLI かどうかも判定する (ホスト側の findBin と同様)
+          const probe =
+            cmd === "opencode"
+              ? 'export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$HOME/.kilo/bin:$PATH"; B="$(command -v opencode 2>/dev/null)"; [ -n "$B" ] || exit 0; "$B" --version 2>/dev/null | grep -qi rune && exit 0; echo "$B"'
+              : 'export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$HOME/.kilo/bin:$PATH"; command -v ' + cmd;
+          const { stdout } = await runContainer(["sh", "-c", probe], { timeoutMs: 8000 });
           found = stdout.toString("utf8").trim().length > 0;
         } catch {}
         if (!found) {
@@ -3998,7 +4031,8 @@ wss.on("connection", (ws, req) => {
     // 未インストールのコマンド（opencode / freebuff / cline / agy / copilot）は確認してからインストールする
     // （判定はターミナルが実際に使う PATH = env.PATH で行う。agy / copilot は端末ユーザーの ~/.local/bin も対象）
     const userHome = execUser ? userHomeOf(execUser) : (process.env.HOME || os.homedir());
-    if (!findBin(cmd, env.PATH, userHome) && INSTALL_CMDS[cmd]) {
+    const foundBin = findBin(cmd, env.PATH, userHome);
+    if (!foundBin && INSTALL_CMDS[cmd]) {
       spawnInstallFlow(dir, cmd, INSTALL_CMDS[cmd], execUser);
       rec.cmd = cmd;
       broadcast({ type: "started", cmd, cwd: dir, installing: true });
@@ -4007,7 +4041,13 @@ wss.on("connection", (ws, req) => {
     // シェル経由で起動して、シェルの初始化（profile 読み込み・PATH 設定）を行う。
     // これにより、opencode の内部シェルも正しく動作する。
     const userShell = process.env.SHELL || (fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh");
-    spawnTermProc(dir, userShell, ["-l", "-c", full], execUser);
+    // opencode はログインシェルの profile (/etc/profile) が PATH をリセットするため、
+    // spawnTermProc で先頭に付けた ~/.opencode/bin が無効になり、Desktop の
+    // /usr/bin/opencode (GUI) を拾ってしまう。profile 読み込み後に CLI のある
+    // ディレクトリを PATH 先頭へ戻してから起動する。
+    const launchFull =
+      cmd === "opencode" && foundBin ? `export PATH=${shq(path.dirname(foundBin))}:"$PATH"; ${full}` : full;
+    spawnTermProc(dir, userShell, ["-l", "-c", launchFull], execUser);
     rec.cmd = cmd;
     broadcast({ type: "started", cmd, cwd: dir });
   }
