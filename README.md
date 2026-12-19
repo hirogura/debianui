@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.4**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.5**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.5 の主な変更点
+
+- 「アプリ/設定」の LibreOffice 導入に `libreoffice-gtk3` と `fonts-noto-cjk` を追加しました (メタパッケージ `libreoffice` 本体は維持)。従来の指定では GTK3 VCL プラグインが入らず gen プラグインで起動するためファイルダイアログ等の見た目が素のものになり、日本語フォントも CJK 専用パッケージが入りませんでした。
 
 ## v1.1.4 の主な変更点
 

@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.4")
+app = FastAPI(title="debian-UI", version="v1.1.5")
 
 
 @app.middleware("http")
@@ -4084,7 +4084,9 @@ async def _install_single_app(key: str) -> dict:
         await _step(_sudo("apt-get install -y thunderbird-locale-ja"), timeout=600)
         return {"success": True, "output": "\n".join(logs)[-3000:]}
     elif key == "libreoffice":
-        ok = await _step(_sudo("apt-get install -y libreoffice libreoffice-l10n-ja libreoffice-help-ja"), timeout=1800)
+        # メタパッケージ libreoffice に加え、GTK3 VCL プラグインと CJK フォントも入れる
+        # (無いと gen プラグインで起動してファイルダイアログ等が見た目通りにならない)
+        ok = await _step(_sudo("apt-get install -y libreoffice libreoffice-l10n-ja libreoffice-help-ja libreoffice-gtk3 fonts-noto-cjk"), timeout=1800)
         return {"success": ok, "output": "\n".join(logs)[-3000:]}
     elif key == "vlc":
         ok = await _step(_sudo("apt-get install -y vlc"), timeout=1800)

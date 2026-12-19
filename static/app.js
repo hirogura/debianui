@@ -3731,7 +3731,7 @@ const APPS_INSTALL_DEFS = [
   { key: 'chrome', label: 'Google Chrome', desc: '公式 .deb パッケージを取得してインストール' },
   { key: 'edge', label: 'Microsoft Edge', desc: '公式 .deb パッケージを取得してインストール' },
   { key: 'thunderbird', label: 'Thunderbird', desc: 'thunderbird + 日本語 language pack' },
-  { key: 'libreoffice', label: 'LibreOffice', desc: 'libreoffice + 日本語 language pack / help' },
+  { key: 'libreoffice', label: 'LibreOffice', desc: 'libreoffice (メタ) + 日本語 pack / help / gtk3 / fonts-noto-cjk' },
   { key: 'vlc', label: 'VLC', desc: 'VLC メディアプレイヤー' },
   { key: 'ssh', label: 'SSH', desc: 'openssh-server を導入し sshd を有効化・起動' },
 ];
@@ -4020,7 +4020,7 @@ function buildAppInstallScript(keys) {
     ],
     libreoffice: [
       "echo '==> LibreOffice をインストールします'",
-      "sudo apt-get install -y libreoffice libreoffice-l10n-ja libreoffice-help-ja"
+      "sudo apt-get install -y libreoffice libreoffice-l10n-ja libreoffice-help-ja libreoffice-gtk3 fonts-noto-cjk"
     ],
     vlc: [
       "echo '==> VLC をインストールします'",
