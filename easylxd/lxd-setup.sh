@@ -217,17 +217,17 @@ elif [ "$IS_DEBIAN" = true ]; then
   else
     echo "[RUN]  LXD をインストールします (apt)..."
     $SUDO apt-get update -qq || true
-    DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y lxd
-    systemctl enable lxd.socket 2>/dev/null || true
-    systemctl enable lxd.service 2>/dev/null || true
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y lxd
+    $SUDO systemctl enable lxd.socket 2>/dev/null || true
+    $SUDO systemctl enable lxd.service 2>/dev/null || true
   fi
   # socket activation (オンデマンド起動) + service (自動起動) を両方有効化。
   echo "[RUN]  lxd.socket / lxd.service を有効化します..."
-  systemctl enable --now lxd.socket 2>/dev/null || systemctl enable lxd.socket 2>/dev/null || true
-  systemctl enable lxd.service 2>/dev/null || true
-  systemctl start lxd.service 2>/dev/null || systemctl start lxd.socket 2>/dev/null || true
+  $SUDO systemctl enable --now lxd.socket 2>/dev/null || $SUDO systemctl enable lxd.socket 2>/dev/null || true
+  $SUDO systemctl enable lxd.service 2>/dev/null || true
+  $SUDO systemctl start lxd.service 2>/dev/null || $SUDO systemctl start lxd.socket 2>/dev/null || true
   if systemctl cat lxcfs.service &>/dev/null; then
-    systemctl enable --now lxcfs.service 2>/dev/null || true
+    $SUDO systemctl enable --now lxcfs.service 2>/dev/null || true
   fi
 else
   # --- Ubuntu 系: snap で導入 ---

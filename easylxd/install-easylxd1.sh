@@ -1,6 +1,6 @@
 #!/bin/bash
 # ============================================================
-# Easy LXD UI Installer (Ubuntu / CachyOS・Arch Linux 対応)
+# Easy LXD UI Installer (Debian / Ubuntu / CachyOS・Arch Linux 対応)
 #
 # /etc/os-release の ID / ID_LIKE で OS を判別し、パッケージ導入方法を
 # 切り替える。
@@ -51,17 +51,25 @@ echo ""
 # OS 判別 (/etc/os-release の ID / ID_LIKE で判定)
 # ------------------------------------------------------------
 IS_ARCH=false
+IS_DEBIAN=false
 if [ -r /etc/os-release ]; then
   # shellcheck disable=SC1091
   . /etc/os-release
   echo "OS: ${PRETTY_NAME:-$ID}"
+  case "${ID:-}" in
+    debian) IS_DEBIAN=true ;;
+  esac
   case "${ID_LIKE:-} ${ID:-}" in
     *arch*)
       IS_ARCH=true
       echo "Arch 系として検出しました。pacman で導入します。"
       ;;
     *)
-      echo "Debian/Ubuntu 系として検出しました。apt-get で導入します。"
+      if [ "$IS_DEBIAN" = true ]; then
+        echo "Debian 系として検出しました。apt-get で導入します (LXD は apt 版、snap 不使用)。"
+      else
+        echo "Ubuntu 系として検出しました。apt-get で導入します (LXD は snap 版)。"
+      fi
       ;;
   esac
 fi
@@ -270,8 +278,8 @@ echo "ソースファイルの確認 OK"
 # --- LXD セットアップ（冪等。未導入なら導入、未初期化なら初期化し、
 #     ストレージプールと default プロファイルの root ディスクを必ず保証する）---
 # OS 判別 (snap / pacman) は lxd-setup.sh 側で行う。
-if [ "$IS_ARCH" = true ]; then
-  : # Arch 系は pacman 前提のため snap チェック不要
+if [ "$IS_ARCH" = true ] || [ "$IS_DEBIAN" = true ]; then
+  : # Arch 系 (pacman) / Debian 系 (apt) は snap 不要。LXD 導入は lxd-setup.sh が行う
 elif ! command -v snap &>/dev/null; then
   echo "ERROR: snap が見つかりません。LXD を手動でインストールしてから再実行してください。"
   exit 1
@@ -301,9 +309,9 @@ fi
 echo "npm パッケージ インストール完了 (node-pty ビルド確認 OK)"
 
 # --- systemd ---
-# Arch 系 (CachyOS 等) は lxd が socket activation のため After に lxd.socket を含める。
-# Ubuntu (snap) では lxd.service のみで動作する。
-if [ "$IS_ARCH" = true ]; then
+# Arch 系 (CachyOS 等) / Debian 系 (apt) は lxd が socket activation のため
+# After に lxd.socket を含める。Ubuntu (snap) では lxd.service のみで動作する。
+if [ "$IS_ARCH" = true ] || [ "$IS_DEBIAN" = true ]; then
   LXD_AFTER="network-online.target lxd.socket lxd.service"
 else
   LXD_AFTER="network.target lxd.service"
@@ -371,7 +379,9 @@ fi
 echo ""
 echo "=== インストール完了 ==="
 echo "  Node:  ${NODE_PATH} ($(${NODE_PATH} -v))"
-if [ -n "$TAILSCALE_DOMAIN" ]; then
+if [ "$SKIP_SERVE" = "1" ]; then
+  echo "  URL:   debian-UI の EasyLXD メニュー (/easylxd/ プロキシ) から利用してください"
+elif [ -n "$TAILSCALE_DOMAIN" ]; then
   echo "  URL:   https://${TAILSCALE_DOMAIN}:${TAILSCALE_PORT}  (Tailnet内のみ)"
 else
   echo "  URL:   tailscale serve status で確認してください"
@@ -381,8 +391,18 @@ echo "  Dir:   ${INSTALL_DIR}"
 # --- 起動確認 (応答が無ければ原因切り分けの手がかりを表示) ---
 echo ""
 echo "起動を確認中..."
-if systemctl is-active --quiet easy-lxd 2>/dev/null \
-  && curl -fsSL -m 10 "http://127.0.0.1:${PORT}/api/instances" >/dev/null 2>&1; then
+# サービス再起動直後は待ち受け開始まで数秒かかるため、少し待って再試行する
+# (即時チェックだと正常起動でも WARNING になる)
+START_OK=false
+for _ in $(seq 1 15); do
+  if systemctl is-active --quiet easy-lxd 2>/dev/null \
+    && curl -fsSL -m 5 "http://127.0.0.1:${PORT}/api/instances" >/dev/null 2>&1; then
+    START_OK=true
+    break
+  fi
+  sleep 1
+done
+if [ "$START_OK" = true ]; then
   echo "起動確認 OK: http://127.0.0.1:${PORT} が応答しました"
 else
   echo "WARNING: easy-lxd サービスが応答しません。以下で原因を確認してください:"

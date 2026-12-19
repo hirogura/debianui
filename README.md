@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.11**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.12**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.12 の主な変更点
+
+- メニューの「EasyLXD」インストールが Debian で失敗する問題を修正しました。同梱の `easylxd/install-easylxd1.sh` が OS 判別で Debian を区別しておらず、LXD セットアップ前に「snap が見つかりません」で終了していました (Debian では LXD は apt 版で snap は不要)。Debian (`ID=debian`) を判別して snap チェックを外し、easy-lxd サービスの `After=` に `lxd.socket` を含めるようにしました。あわせて `easylxd/lxd-setup.sh` の Debian 分岐で `systemctl` / `apt-get` に sudo が付いていなかった箇所を修正し、一般ユーザー実行でも通るようにしました。あわせて、インストール直後の起動確認が早すぎて正常起動でも WARNING になる問題を、最大15秒の再試行に変更して修正しました。
 
 ## v1.1.11 の主な変更点
 
