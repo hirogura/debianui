@@ -9,7 +9,7 @@ let wifiStatusData = null;
 let selectedWifiNetwork = null;
 let pendingTerminalCwd = null;
 let terminalExitNotified = false;
-// --- リモートデスクトップ (SelfRDP 内蔵) ---
+// --- リモートデスクトップ (VNC / この PC 専用) ---
 let rdpModule = null;
 let rdpSession = null;
 let rdpInputAbort = null;
@@ -2301,10 +2301,9 @@ function updateVMManager() {
   sendToTerminal(cmd, 'VM Manager のソースを反映します。完了後に VM Manager タブの「更新」を押してください。');
 }
 
-// --- リモートデスクトップ (SelfRDP 内蔵 / この PC 専用) ---
-// SelfRDP の IronRDP WASM クライアントを debian-UI のタブで動かす。
-// 接続先は 127.0.0.1:3389 固定、方式は自動判定、描画は軽量化固定。
-// アセット配信と Gateway 中継は debian-UI (3355) が担うため公開ポートは増やさない。
+// --- リモートデスクトップ (VNC / この PC 専用) ---
+// 「VNCで接続」カードだけを表示する (SelfRDP カードはこの環境では動作しないため削除)。
+// 接続は debian-UI (3355) 経由で行うため公開ポートは増やさない。
 function showRemoteDesktopStatus(msg, type) {
   const el = document.getElementById('remotedesktop-status');
   if (!el) return;
@@ -2377,24 +2376,17 @@ function applyRdpViewMode() {
 async function loadRemoteDesktopPage() {
   const container = document.getElementById('remotedesktop-container');
   if (!container) return;
-  // 接続中に再描画すると canvas / iframe が作り直されてセッションが壊れるため、そのままにする。
-  if (rdpSession || vncConnected) {
+  // 接続中に再描画すると iframe が作り直されてセッションが壊れるため、そのままにする。
+  if (vncConnected) {
     showRemoteDesktopStatus('接続中です', 'success');
     return;
   }
   container.innerHTML = '<p class="muted">読み込み中<span class="spinner"></span></p>';
   showRemoteDesktopStatus('', '');
   try {
-    const [resp, vncResp] = await Promise.all([
-      fetch('/api/remotedesktop/status'),
-      // VNC の状態取得に失敗しても RDP 側の表示は妨げない。
-      fetch('/api/remotedesktop/novnc/status').catch(() => null),
-    ]);
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    const vncResp = await fetch('/api/remotedesktop/novnc/status').catch(() => null);
     const vncData = vncResp ? await vncResp.json().catch(() => ({})) : {};
     renderRemoteDesktop({
-      ...data,
       novnc_installed: !!vncData.installed,
       novnc_active: !!vncData.active,
     });
@@ -2403,10 +2395,10 @@ async function loadRemoteDesktopPage() {
   }
 }
 
-// 「VNCで接続」カード + noVNC 表示領域 (「接続先: このPC」の RDP カードより上に置く)。
+// 「VNCで接続」カード + noVNC 表示領域。
 // OpenCode Desktop の「noVNC同時表示」と同じ VNC サーバー (127.0.0.1:5910) を
-// 共用するため、RDP サーバーの設定や SelfRDP の導入なしにこのPCを操作できる。
-// SelfRDP同時表示の埋め込みモード (?view=remotedesktop) では従来どおり表示しない。
+// 共用するため、RDP サーバーの設定なしにこのPCを操作できる。
+// 埋め込みモード (?view=remotedesktop) では従来どおり表示しない。
 function renderVncCard(data) {
   if (document.body.classList.contains('rdp-embed')) return '';
   const badge = data.novnc_active
@@ -2424,7 +2416,7 @@ function renderVncCard(data) {
       </div>
       <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
         VNC サーバー (Wayland: TigerVNC w0vncserver / GNOME リモートデスクトップの VNC / debian-UI 同梱のポータルブリッジ / KRfb のいずれか自動選択、X11: TigerVNC x0vncserver) がこのPCの実画面を配信し、noVNC で操作します。
-        GNOME リモートデスクトップ (RDP) の設定や SelfRDP の導入は不要で、VNC パスワードは自動生成されて
+        RDP サーバー (GNOME リモートデスクトップ) の設定は不要で、VNC パスワードは自動生成されて
         サーバー側 (0600) に保存されるため毎回の入力も不要です。新しい公開ポートは作らず、debian-UI と同じ
         3355 番経由で接続します (「AIブラウザ」の「noVNC同時表示」と同じ VNC サーバーを共用します)。
         Wayland では初回のみ、このPCの画面に画面共有の許可ダイアログが表示されることがあるため実機で
@@ -2448,108 +2440,7 @@ function renderVncCard(data) {
 function renderRemoteDesktop(data) {
   const container = document.getElementById('remotedesktop-container');
   if (!container) return;
-  const vncCard = renderVncCard(data);
-
-  if (!data.installed) {
-    container.innerHTML = vncCard + `
-      <div class="stat-card" style="margin-bottom:1rem;">
-        <div style="display:flex;align-items:center;gap:0.5rem;">
-          <span style="font-weight:600;">SelfRDP は未インストールです</span>
-          <span class="badge badge-warn">未導入</span>
-        </div>
-        <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
-          SelfRDP (IronRDP WASM クライアント + Devolutions Gateway) をこの PC に導入します。
-          接続先はこの PC (127.0.0.1:3389) に固定され、Tailscale の公開ポートは作りません。
-          debian-UI の 3355 番経由だけで利用します。処理はターミナルで実行されます。
-        </div>
-        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
-          <button class="btn btn-primary" onclick="installRemoteDesktop()">インストール</button>
-        </div>
-      </div>
-      <p class="muted">SelfRDP (RDP) で接続するには RDP サーバー (GNOME リモートデスクトップなど) がこの PC で待受している必要があります。
-      手軽にこのPCを操作するだけなら、上の「VNCで接続」で RDP サーバーなしに利用できます。</p>`;
-    return;
-  }
-
-  let savedUser = '';
-  let savedPassword = '';
-  let savePassword = true;
-  try {
-    savedUser = localStorage.getItem(RDP_USER_KEY) || '';
-    savePassword = localStorage.getItem(RDP_SAVE_PASSWORD_KEY) !== '0';
-    if (savePassword) savedPassword = localStorage.getItem(RDP_PASSWORD_KEY) || '';
-  } catch (e) {}
-  const user = savedUser || data.user || '';
-  const resolutions = ['1024x768', '1280x800', '1600x900', '1920x1080', '2560x1440', '3440x1440', '3840x2160'];
-  const resolution = getRdpResolution();
-  const options = resolutions.map(r => `<option value="${r}"${r === resolution ? ' selected' : ''}>${r.replace('x', ' × ')}</option>`).join('');
-  const viewMode = getRdpViewMode();
-
-  container.innerHTML = vncCard + `
-    <div class="stat-card" style="margin-bottom:1rem;">
-      <div style="display:flex;align-items:center;gap:0.5rem;">
-        <span style="font-weight:600;">接続先: この PC</span>
-        <span class="badge ${data.active ? 'badge-active' : 'badge-inactive'}">${data.active ? 'サービス稼働中' : 'サービス未稼働'}</span>
-      </div>
-      <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
-        127.0.0.1:3389 に固定しています。接続方式は自動判定、描画は軽量化固定です。
-        新しい公開ポートは作らず、debian-UI と同じ 3355 番経由で接続します。
-        ユーザー名とパスワードはこの PC のログイン情報 (GNOME リモートデスクトップの認証) です。
-      </div>
-    </div>
-    <div class="stat-card" style="margin-bottom:1rem;">
-      <div class="rdp-form-grid">
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="rdp-username">ユーザー名</label>
-          <input type="text" id="rdp-username" autocomplete="username" value="${escapeAttr(user)}">
-        </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="rdp-password">パスワード (任意)</label>
-          <input type="password" id="rdp-password" autocomplete="current-password" placeholder="不要なら空欄" value="${escapeAttr(savedPassword)}">
-        </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="rdp-resolution">解像度</label>
-          <select id="rdp-resolution" onchange="saveRdpResolution()">${options}</select>
-        </div>
-        <div class="form-group" style="margin-bottom:0;display:flex;align-items:center;">
-          <label for="rdp-save-password" style="display:flex;align-items:center;gap:0.4rem;margin:0;cursor:pointer;">
-            <input type="checkbox" id="rdp-save-password" ${savePassword ? 'checked' : ''}> パスワードを保存
-          </label>
-        </div>
-      </div>
-      <div class="rdp-toolbar" style="margin-top:0.9rem;">
-        <select id="rdp-viewmode" onchange="applyRdpViewMode()" title="表示サイズ" style="padding:0.35rem 0.5rem;background:var(--bg-base);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text-primary);font-size:0.8rem;">
-          <option value="fit"${viewMode === 'fit' ? ' selected' : ''}>縮小して全体表示</option>
-          <option value="fill"${viewMode === 'fill' ? ' selected' : ''}>ウィンドウに合わせる</option>
-          <option value="native"${viewMode === 'native' ? ' selected' : ''}>原寸大</option>
-        </select>
-        <button class="btn btn-primary" id="btn-rdp-connect" onclick="connectRemoteDesktop()">接続</button>
-        <button class="btn btn-secondary" id="btn-rdp-disconnect" onclick="disconnectRemoteDesktop()" disabled>切断</button>
-        <button class="btn btn-secondary" onclick="sendRdpKeys([0x29])" title="半角/全角">半角/全角</button>
-        <button class="btn btn-secondary" onclick="sendRdpKeys([125])" title="変換">変換</button>
-        <button class="btn btn-secondary" onclick="sendRdpKeys([123])" title="無変換">無変換</button>
-        <button class="btn btn-secondary" onclick="sendRdpKeys([29,56,83])" title="Ctrl+Alt+Del">Ctrl+Alt+Del</button>
-        <button class="btn btn-secondary" onclick="sendRdpKeys([91])" title="Windowsキー">Win</button>
-        <button class="btn btn-secondary" onclick="sendRdpKeys([56,15])" title="Alt+Tab">Alt+Tab</button>
-        <button class="btn btn-secondary" onclick="toggleRdpFullscreen()">全画面</button>
-      </div>
-      <div class="muted" style="font-size:0.75rem;margin-top:0.6rem;">
-        保存したパスワードはこのブラウザ内 (localStorage) にだけ保持され、gitリポジトリやサーバーのファイルには保存されません。
-      </div>
-    </div>
-    <div id="rdp-session" class="rdp-session" style="display:none;"><canvas id="rdp-canvas" tabindex="0"></canvas></div>`;
-}
-
-function installRemoteDesktop() {
-  if (!confirm('SelfRDP をこの PC にインストールしますか？\n\n'
-      + '・Devolutions Gateway と IronRDP WASM クライアントを /opt/selfrdp に導入します\n'
-      + '・接続先はこの PC (127.0.0.1:3389) 固定です\n'
-      + '・Tailscale Serve の公開ポートは作らず、debian-UI (3355) 経由だけで利用します\n'
-      + '・処理はターミナルで実行されます。完了後に「更新」を押してください。')) return;
-  sendToTerminal(
-    'sudo bash "$HOME/workspace/debianui/debianui-main/install-selfrdp-debian.sh"',
-    'SelfRDP のインストールをターミナルで実行します。完了後に「更新」を押してください。'
-  );
+  container.innerHTML = renderVncCard(data);
 }
 
 // VNC表示サイズ (小=既定の列幅いっぱい / 中 / 大=ウィンドウ幅に近い大きさ)。
@@ -4674,55 +4565,11 @@ async function restartOpenCodeDesktop() {
   }
 }
 
-// --- Webアプリ: SelfRDP同時表示 (OpenCode とこのPCの画面の分割表示) ---
-// 右ペインの画面は既存の SelfRDP (RDP) を使うため Wayland セッションでも利用できる。
-// SelfRDP が未導入の場合は導入を促さず、「リモート操作」タブへの案内を出す。
-async function setupOpenCodeSelfRdpScreen() {
-  const el = document.getElementById('opencode-desktop-info');
-  const gotoRemoteTabButton = '<button type="button" class="btn btn-sm btn-secondary" '
-    + 'onclick="switchTab(\'remotedesktop\')">リモート操作タブへ移動</button>';
-  if (el) {
-    el.className = 'status-msg show info';
-    el.textContent = 'SelfRDPの状態を確認しています...';
-  }
-  try {
-    const resp = await fetch('/api/remotedesktop/status');
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
-    if (!data.installed) {
-      if (el) {
-        el.className = 'status-msg show error';
-        el.innerHTML = escapeHtml('SelfRDP同時表示には、先に「リモート操作」タブでSelfRDPを導入してください。')
-          + '<br>' + gotoRemoteTabButton;
-      }
-      return;
-    }
-    if (!data.active) {
-      if (el) {
-        el.className = 'status-msg show error';
-        el.innerHTML = escapeHtml('SelfRDPのサービスが稼働していません。「リモート操作」タブで状態を確認してください。')
-          + '<br>' + gotoRemoteTabButton;
-      }
-      return;
-    }
-    const url = location.origin + '/static/selfrdp-screen.html';
-    if (el) {
-      el.className = 'status-msg show success';
-      el.innerHTML = escapeHtml('SelfRDP同時表示の準備ができました。')
-        + '<br><a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">SelfRDP同時表示ページを開く</a>'
-        + ' <code style="user-select:all;">' + escapeHtml(url) + '</code>';
-    }
-    window.open(url, '_blank');
-  } catch (e) {
-    showOpenCodeError(`SelfRDPの状態確認に失敗しました: ${e.message}`);
-  }
-}
-
 // --- Webアプリ: noVNC同時表示 (OpenCode とこのPCの画面の分割表示) ---
 // 画面は VNC サーバー (方式は自動選択) が配信し、noVNC は debian-UI と同一
 // オリジンで中継する。初回は VNC サーバーの導入とユーザーサービス起動を
 // バックエンドが行う。初回接続時はこのPCの画面に画面共有の許可ダイアログが
-// 表示される場合があるため、実機または SelfRDP で許可してもらう
+// 表示される場合があるため、実機で許可してもらう
 // (許可は記憶され次回以降は不要。X11 セッションではダイアログ自体が出ない)。
 async function setupOpenCodeNovncScreen() {
   const el = document.getElementById('opencode-desktop-info');

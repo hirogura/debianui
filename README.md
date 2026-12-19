@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.5**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.6**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.6 の主な変更点
+
+- 「リモート操作」タブの SelfRDP カードと、OpenCode Desktop の「SelfRDP同時表示」ボタンを削除しました (この環境では SelfRDP が動作しないため)。「リモート操作」には VNC (noVNC) カードだけが表示されます。SelfRDP のバックエンド API とクライアント実装自体は残置しています。
 
 ## v1.1.5 の主な変更点
 
