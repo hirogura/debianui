@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.3")
+app = FastAPI(title="debian-UI", version="v1.1.4")
 
 
 @app.middleware("http")
@@ -6843,23 +6843,71 @@ async def security_ssh_disable():
             **await _security_status()}
 
 
-# --- 8.8 Bing壁紙 (1日1回 Bing の今日の画像で GNOME 壁紙を更新) ---
+# --- 8.8 Bing壁紙 (1日1回 Bing の今日の画像でデスクトップ壁紙を更新) ---
 # Snap 版 BingWall は動作が重いため、cron + シェルスクリプトで軽量に実現する。
 # リポジトリ同梱の bing-wallpaper.sh を /usr/local/bin へ置き、
 # /etc/cron.d/bing-wallpaper で毎日 07:30 と PC 起動時 (@reboot) に root として実行する。
+# あわせてログイン時の autostart (~/.config/autostart/bing-wallpaper.desktop) から
+# 本人としても実行される。壁紙の適用は Xfce (xfconf-query) を優先し、
+# 画像は ~/Pictures/bing-wallpaper.jpg に保存する。
 # スクリプト側で本日分の取得済みを判定するため、1日1回取得は維持される。
 BING_WP_REPO_SCRIPT = str(BASE_DIR / "bing-wallpaper.sh")
 BING_WP_SCRIPT = "/usr/local/bin/bing-wallpaper"
 BING_WP_CRON = "/etc/cron.d/bing-wallpaper"
 BING_WP_CRON_CONTENT = (
-    "# /etc/cron.d/bing-wallpaper -- debian-UI が管理しています (v.3.1.1)\n"
-    "# 毎日 07:30 と PC 起動時に Bing の今日の画像を取得し GNOME のデスクトップ壁紙に設定します\n"
+    "# /etc/cron.d/bing-wallpaper -- debian-UI が管理しています (v1.1.4)\n"
+    "# 毎日 07:30 と PC 起動時に Bing の今日の画像を取得しデスクトップ壁紙に設定します\n"
     "# (その日の画像を取得済みの場合はスクリプト側でダウンロードをスキップします)\n"
     "SHELL=/bin/bash\n"
     "PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\n"
     "30 7 * * * root /usr/local/bin/bing-wallpaper\n"
     "@reboot root /usr/local/bin/bing-wallpaper\n"
 )
+BING_WP_AUTOSTART_NAME = "bing-wallpaper.desktop"
+
+
+def _bing_wp_autostart_path(home: str) -> str:
+    return os.path.join(home, ".config", "autostart", BING_WP_AUTOSTART_NAME)
+
+
+def _bing_wp_autostart_content(username: str) -> str:
+    return (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Bing Wallpaper\n"
+        f"Exec=sh -c 'sleep 5; {BING_WP_SCRIPT} {username}'\n"
+        "Terminal=false\n"
+        "X-GNOME-Autostart-enabled=true\n"
+    )
+
+
+async def _bing_wp_write_autostart(username: str, home: str) -> bool:
+    """ログイン時自動実行の autostart ファイルを対象ユーザーとして書き込む。"""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", username or ""):
+        return False
+    path = _bing_wp_autostart_path(home)
+    content = _bing_wp_autostart_content(username)
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == content:
+                return True
+    except OSError:
+        pass
+    autostart_dir = os.path.dirname(path)
+    cmd = (
+        f"{_as_user_cmd(username, 'mkdir -p ' + shlex.quote(autostart_dir))}"
+        f" && printf %s {shlex.quote(content)} | "
+        f"{_as_user_cmd(username, 'tee ' + shlex.quote(path))} >/dev/null"
+    )
+    r = await run_cmd(cmd, timeout=30)
+    return r["returncode"] == 0
+
+
+async def _bing_wp_remove_autostart(username: str, home: str) -> bool:
+    """ログイン時自動実行の autostart ファイルを削除する。"""
+    path = _bing_wp_autostart_path(home)
+    r = await run_cmd(_as_user_cmd(username, f"rm -f {shlex.quote(path)}"), timeout=30)
+    return r["returncode"] == 0
 
 
 async def _bing_wp_status() -> dict:
@@ -6896,7 +6944,13 @@ async def _bing_wp_status() -> dict:
         if r["returncode"] == 0:
             cron_text = BING_WP_CRON_CONTENT
 
-    img_file = os.path.join(home, ".cache/bing-wallpaper/bing.jpg")
+    # 有効時はログイン時自動実行 (autostart) も最新状態に揃える
+    autostart_file = _bing_wp_autostart_path(home)
+    if enabled:
+        await _bing_wp_write_autostart(username, home)
+    autostart_installed = os.path.isfile(autostart_file)
+
+    img_file = os.path.join(home, "Pictures", "bing-wallpaper.jpg")
     info_file = os.path.join(home, ".cache/bing-wallpaper/info.txt")
     img_exists = os.path.isfile(img_file)
     img_mtime = ""
@@ -6929,17 +6983,31 @@ async def _bing_wp_status() -> dict:
             f"XDG_RUNTIME_DIR=/run/user/{pw.pw_uid} "
             f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{pw.pw_uid}/bus"
         )
+        # Xfce: xfconf に設定されている last-image を優先する
         r = await run_cmd(
             _as_user_cmd(username,
-                         f"env {env} gsettings get org.gnome.desktop.background picture-uri 2>/dev/null"),
+                         f"env {env} xfconf-query -c xfce4-desktop -lv 2>/dev/null"),
             timeout=10,
         )
-        if r["returncode"] == 0:
-            current_uri = r["stdout"].strip().strip("'\"")
+        for line in (r["stdout"] or "").splitlines():
+            if "/last-image" not in line:
+                continue
+            candidate = line.rsplit(None, 1)[-1].strip().strip("'\"") if line.split() else ""
+            if candidate and os.path.isfile(candidate):
+                current_uri = candidate
+                break
+        if not current_uri:
+            r = await run_cmd(
+                _as_user_cmd(username,
+                             f"env {env} gsettings get org.gnome.desktop.background picture-uri 2>/dev/null"),
+                timeout=10,
+            )
+            if r["returncode"] == 0:
+                current_uri = r["stdout"].strip().strip("'\"")
     if not current_uri and img_exists and enabled:
         current_uri = f"file://{img_file}"
 
-    detail = "有効 (毎日 07:30 と PC 起動時に、その日の画像を未取得なら取得して壁紙に設定)" if enabled else "無効 (cron 未登録)"
+    detail = "有効 (ログイン時・毎日 07:30 と PC 起動時に、その日の画像を未取得なら取得して壁紙に設定)" if enabled else "無効 (cron 未登録)"
     return {
         "enabled": enabled,
         "script_installed": script_installed,
@@ -6953,6 +7021,8 @@ async def _bing_wp_status() -> dict:
         "detail": detail,
         "cron_file": BING_WP_CRON,
         "script": BING_WP_SCRIPT,
+        "autostart_file": autostart_file,
+        "autostart_installed": autostart_installed,
     }
 
 
@@ -6973,6 +7043,7 @@ async def bing_wallpaper_set(req: Request):
     if r["returncode"] != 0:
         return {"success": False, "message": "スクリプトの導入に失敗しました: " + (r["stderr"] or r["stdout"]).strip()[:300],
                 **await _bing_wp_status()}
+    username, home, _shell = get_primary_user()
     if enable:
         cmd = (f"{_sudo('mkdir -p /etc/cron.d')}"
                f" && printf %s {shlex.quote(BING_WP_CRON_CONTENT)} | {_sudo('tee ' + shlex.quote(BING_WP_CRON))} >/dev/null")
@@ -6981,14 +7052,17 @@ async def bing_wallpaper_set(req: Request):
             return {"success": False,
                     "message": "cron 登録に失敗しました: " + (r["stderr"] or r["stdout"]).strip()[:300],
                     **await _bing_wp_status()}
-        msg = "有効にしました。毎日 07:30 と PC 起動時に、その日の画像を未取得なら取得して壁紙に設定します。"
+        # ログイン時自動実行も入れる (失敗しても cron 側で毎日取得される)
+        await _bing_wp_write_autostart(username, home)
+        msg = "有効にしました。ログイン時・毎日 07:30 と PC 起動時に、その日の画像を未取得なら取得して壁紙に設定します。"
     else:
         r = await run_cmd(_sudo(f"rm -f {shlex.quote(BING_WP_CRON)}"), timeout=30)
         if r["returncode"] != 0:
             return {"success": False,
                     "message": "cron 削除に失敗しました: " + (r["stderr"] or r["stdout"]).strip()[:300],
                     **await _bing_wp_status()}
-        msg = "無効にしました。cron を削除しました (追加された壁紙画像はそのまま残ります)。"
+        await _bing_wp_remove_autostart(username, home)
+        msg = "無効にしました。cron とログイン時の自動実行を削除しました (追加された壁紙画像はそのまま残ります)。"
     return {"success": True, "message": msg, **await _bing_wp_status()}
 
 

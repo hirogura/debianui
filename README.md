@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.3**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.4**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.4 の主な変更点
+
+- 「Bing壁紙 (cron + スクリプト)」が Xfce 環境で壁紙に反映されない問題を修正しました。従来は GNOME の `gsettings` で設定していたため、Xfce では何も変わりませんでした。壁紙の適用を `xfconf-query` (接続中モニターと既存のモニター定義の両形式に `last-image` / `image-style` を設定し、`xfdesktop --reload`) に切り替え (GNOME はフォールバックとして維持)、画像の保存先を `~/Pictures/bing-wallpaper.jpg` に変更し、ログイン時の自動実行 (autostart) を追加しました。取得・ダウンロードに失敗した場合は既存の画像を再適用します。あわせて、画像検証を `file` コマンド依存から JPEG マジックバイトによる判定に変更しました (`file` が入っていない Debian 最小環境では検証で必ず失敗していたため)。
 
 ## v1.1.3 の主な変更点
 
