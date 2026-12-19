@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.16**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.17**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.17 の主な変更点
+
+- 分割ウィンドウ (`static/novnc-screen.html` / `static/selfrdp-screen.html`) の中央の区切り線がスムーズに動かせない問題を修正しました。ドラッグ中に左右の iframe がマウスイベントを奪って `mousemove` が途切れていたため、pointer capture で区切り線にイベントを固定し、ドラッグ中は iframe の `pointer-events` を止めるようにしました。あわせて区切り線に `touch-action:none` を付け、タッチでもドラッグできるようにしました。
 
 ## v1.1.16 の主な変更点
 
