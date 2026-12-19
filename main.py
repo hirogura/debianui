@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.9")
+app = FastAPI(title="debian-UI", version="v1.1.10")
 
 
 @app.middleware("http")
@@ -7876,14 +7876,50 @@ def _validate_grub_path(p: str) -> bool:
     return not any(ch in p for ch in ('"', "'", "`", "\\", "\n", "\r", "$", ";", "&", "|", "<", ">"))
 
 
+HD_MEDIA_BASE_URL = (
+    "https://deb.debian.org/debian/dists/stable/main/installer-amd64/current/images/hd-media/gtk"
+)
+
+
 def _build_iso_grub_entry(menu_label: str, iso_rel: str, vmlinuz: str, initrd: str,
-                          boot_type: str, *, is_lvm: bool, lvm_name: str, part_uuid: str) -> str:
+                          boot_type: str, *, is_lvm: bool, lvm_name: str, part_uuid: str,
+                          hdmedia_vmlinuz: str = "", hdmedia_initrd: str = "") -> str:
     """Generate a menuentry block (same format as grub-manage.sh).
 
     For Clonezilla ISOs (boot_type='clonezilla'), adds toram and ocs_* parameters
     so the live system loads into RAM and the ISO partition is freed for read-write
     access by Clonezilla.
+
+    For Debian installer ISOs (boot_type='debian-installer') with hdmedia paths,
+    loads the hd-media kernel/initrd from the partition itself instead of the
+    ISO: the installer image's own initrd does not support loopback-from-disk
+    (it lacks the loop/iso-scan machinery needed after the first boot stage,
+    so it loses the installation media partway through).
     """
+    if boot_type == "debian-installer" and hdmedia_vmlinuz and hdmedia_initrd:
+        params = "iso-scan/filename=$isofile iso-scan/ask_second_pass=true vga=788 --- quiet"
+        if is_lvm:
+            return (
+                f'\nmenuentry "{menu_label} (ISO Loop Boot)" {{\n'
+                "    insmod part_gpt\n"
+                "    insmod lvm\n"
+                "    insmod ext2\n"
+                f"    set root='(lvm/{lvm_name})'\n"
+                f'    set isofile="{iso_rel}"\n'
+                f"    linux  {hdmedia_vmlinuz} {params}\n"
+                f"    initrd {hdmedia_initrd}\n"
+                "}\n"
+            )
+        return (
+            f'\nmenuentry "{menu_label} (ISO Loop Boot)" {{\n'
+            "    insmod part_gpt\n"
+            "    insmod ext2\n"
+            f"    search --no-floppy --fs-uuid --set=isodev {part_uuid}\n"
+            f'    set isofile="{iso_rel}"\n'
+            f"    linux  ($isodev){hdmedia_vmlinuz} {params}\n"
+            f"    initrd ($isodev){hdmedia_initrd}\n"
+            "}\n"
+        )
     if boot_type == "clonezilla":
         params = (
             "boot=live union=overlay username=user config components quiet noswap noeject "
@@ -7975,6 +8011,60 @@ async def _write_root_file(path: str, content: str) -> tuple[bool, str]:
             os.unlink(tmp)
 
 
+async def _mount_partition_tmp(part_dev: str) -> tuple[str | None, bool]:
+    """パーティションのマウント先を返す (既にマウント済みならそちらを優先)。
+
+    戻り値: (mount_point, mounted_here)。mounted_here が True の場合は
+    呼び出し側でアンマウントすること。失敗時は (None, False)。
+    """
+    cur_mp_res = await run_cmd(f"lsblk -no MOUNTPOINTS {shlex.quote(part_dev)} 2>/dev/null | head -1")
+    cur_mp = cur_mp_res["stdout"].strip()
+    if cur_mp:
+        return cur_mp, False
+    tmp_mp = f"/mnt/_debianui_isoboot_{os.getpid()}"
+    mk = await run_cmd(_sudo(f"mkdir -p {shlex.quote(tmp_mp)}"))
+    if mk["returncode"] != 0:
+        return None, False
+    mres = await run_cmd(_sudo(f"mount {shlex.quote(part_dev)} {shlex.quote(tmp_mp)}"), timeout=30)
+    if mres["returncode"] != 0:
+        await run_cmd(_sudo(f"rmdir {shlex.quote(tmp_mp)} 2>/dev/null"))
+        return None, False
+    return tmp_mp, True
+
+
+async def _ensure_hdmedia_files(mount_point: str, iso_rel: str) -> tuple[str, str] | None:
+    """Debian インストーラ用 hd-media (gtk) カーネル/initrd を ISO と同じ場所へ配置する。
+
+    ISO 同梱の install.amd 用 initrd はループバック起動後のメディア再マウントに
+    対応していないため、公式 hd-media のファイルを使う (配置先:
+    <ISO のあるディレクトリ>/.debianui-hdmedia/)。既にある場合は再取得しない。
+    戻り値はパーティション内パス (vmlinuz, initrd)。失敗時は None。
+    """
+    import posixpath
+    iso_dir = posixpath.dirname(iso_rel) or "/"
+    rel_dir = posixpath.join(iso_dir, ".debianui-hdmedia")
+    dest_dir = mount_point.rstrip("/") + rel_dir
+    mk = await run_cmd(_sudo(f"mkdir -p {shlex.quote(dest_dir)}"))
+    if mk["returncode"] != 0:
+        return None
+    for remote_name in ("vmlinuz", "initrd.gz"):
+        dest = f"{dest_dir}/{remote_name}"
+        if os.path.isfile(dest) and os.path.getsize(dest) > 0:
+            continue
+        tmp = dest + ".tmp"
+        r = await run_cmd(
+            _sudo(f"curl -fsSL --max-time 300 -o {shlex.quote(tmp)} {shlex.quote(HD_MEDIA_BASE_URL + '/' + remote_name)}"),
+            timeout=330,
+        )
+        if r["returncode"] != 0:
+            await run_cmd(_sudo(f"rm -f {shlex.quote(tmp)}"))
+            return None
+        mv = await run_cmd(_sudo(f"mv -f {shlex.quote(tmp)} {shlex.quote(dest)}"))
+        if mv["returncode"] != 0:
+            return None
+    return f"{rel_dir}/vmlinuz", f"{rel_dir}/initrd.gz"
+
+
 @app.post("/api/grub/entries/add")
 async def grub_entries_add(req: Request):
     """Append ISO loop boot entries to 40_custom, backup first, then update-grub."""
@@ -8011,34 +8101,51 @@ async def grub_entries_add(req: Request):
     if t["returncode"] != 0:
         return {"success": False, "message": f"{GRUB_CUSTOM_FILE} が見つかりません"}
 
-    bak = await _backup_grub_custom()
-    if not bak:
-        return {"success": False, "message": "バックアップの作成に失敗しました"}
+    mount_point, mounted_here = await _mount_partition_tmp(part_dev)
+    if not mount_point:
+        return {"success": False, "message": "パーティションをマウントできませんでした (hd-media 配置先を確保できません)"}
+    try:
+        bak = await _backup_grub_custom()
+        if not bak:
+            return {"success": False, "message": "バックアップの作成に失敗しました"}
 
-    blocks = []
-    added_labels = []
-    for iso_rel, vmin, ird, btype in cleaned:
-        menu_label = re.sub(r"[\"'`\\$;&|<>\n\r]", "", os.path.basename(iso_rel))
-        if menu_label.endswith(".iso"):
-            menu_label = menu_label[:-4]
-        blocks.append(_build_iso_grub_entry(
-            menu_label, iso_rel, vmin, ird, btype,
-            is_lvm=is_lvm, lvm_name=lvm_name, part_uuid=part_uuid,
-        ))
-        added_labels.append(menu_label)
+        blocks = []
+        added_labels = []
+        for iso_rel, vmin, ird, btype in cleaned:
+            hd_vmin = hd_ird = ""
+            if btype == "debian-installer":
+                got = await _ensure_hdmedia_files(mount_point, iso_rel)
+                if not got:
+                    return {"success": False,
+                            "message": "hd-media カーネル/initrd の取得に失敗しました。"
+                                       "ネットワーク接続とパーティションの空き容量を確認してください。"}
+                hd_vmin, hd_ird = got
+            menu_label = re.sub(r"[\"\'`\\$;&|<>\n\r]", "", os.path.basename(iso_rel))
+            if menu_label.endswith(".iso"):
+                menu_label = menu_label[:-4]
+            blocks.append(_build_iso_grub_entry(
+                menu_label, iso_rel, vmin, ird, btype,
+                is_lvm=is_lvm, lvm_name=lvm_name, part_uuid=part_uuid,
+                hdmedia_vmlinuz=hd_vmin, hdmedia_initrd=hd_ird,
+            ))
+            added_labels.append(menu_label)
 
-    ok, err = await _append_to_custom("\n".join(blocks))
-    if not ok:
-        return {"success": False, "message": f"{GRUB_CUSTOM_FILE}への追記に失敗しました: {err}"}
+        ok, err = await _append_to_custom("\n".join(blocks))
+        if not ok:
+            return {"success": False, "message": f"{GRUB_CUSTOM_FILE}への追記に失敗しました: {err}"}
 
-    upd = await run_cmd(_sudo("update-grub"), timeout=180)
-    tail_lines = [l for l in upd["stdout"].splitlines() if l.strip()][-8:]
-    msg = f"{len(added_labels)}件のISOループブートエントリーを追加しました ({', '.join(added_labels)})\nバックアップ: {bak}"
-    if upd["returncode"] == 0:
-        msg += "\nupdate-grub 完了"
-    else:
-        msg += "\n警告: update-grubでエラーが発生しました。ターミナルで sudo update-grub を確認してください。"
-    return {"success": True, "message": msg, "output": "\n".join(tail_lines)}
+        upd = await run_cmd(_sudo("update-grub"), timeout=180)
+        tail_lines = [l for l in upd["stdout"].splitlines() if l.strip()][-8:]
+        msg = f"{len(added_labels)}件のISOループブートエントリーを追加しました ({', '.join(added_labels)})\nバックアップ: {bak}"
+        if upd["returncode"] == 0:
+            msg += "\nupdate-grub 完了"
+        else:
+            msg += "\n警告: update-grubでエラーが発生しました。ターミナルで sudo update-grub を確認してください。"
+        return {"success": True, "message": msg, "output": "\n".join(tail_lines)}
+    finally:
+        if mounted_here:
+            await run_cmd(_sudo(f"umount {shlex.quote(mount_point)}"), timeout=20)
+            await run_cmd(_sudo(f"rmdir {shlex.quote(mount_point)} 2>/dev/null"))
 
 
 def _remove_menuentry_block(content: str, name: str, occurrence: int) -> str:
