@@ -377,6 +377,10 @@ async function tailscaleLoginUp(name, log) {
   ].join('\n'), 900000, streamToLog(log));
 }
 
+function isDebianHost() {
+  try { return /^ID=debian$/m.test(fs.readFileSync('/etc/os-release', 'utf8')); } catch { return false; }
+}
+
 async function createInstance(opts, progress, prompt) {
   const { name, image, update: doUpdate, tailscale, docker, mount, tailscaleAuthkey, snapTailscaleOK } = opts;
   const isUbuntu = image.startsWith('ubuntu:') || image.startsWith('debian:'); // apt 系ゲスト (Ubuntu/Debian) は同じ初期設定で扱う
@@ -385,8 +389,19 @@ async function createInstance(opts, progress, prompt) {
   log('ホストのネットワーク機能(veth)を確認中...');
   await checkHostVeth(log);
   log('ホストのネットワーク機能(veth)を確認しました');
-  log(`lxc launch ${image} ${name}`);
-  await run('lxc', ['launch', image, name], 300000, streamToLog(log));
+  if (isDebianHost()) {
+    // Debian apt版LXD 5.0の生成するAppArmorプロファイルは、systemd 256以降が
+    // credentials用に使うuserns作成とmountを許可しておらず、そのまま起動すると
+    // コンテナ内のnetworkd/journald等が243/CREDENTIALSで失敗しIPv4が付かない。
+    // 起動前にraw.apparmorでその2つだけ許可するため init+設定+start に分ける。
+    log(`lxc init ${image} ${name} (Debian: raw.apparmor設定のためinit+start)`);
+    await run('lxc', ['init', image, name], 300000, streamToLog(log));
+    await lxc('config', 'set', name, 'raw.apparmor', 'userns,\nmount,');
+    await lxc('start', name);
+  } else {
+    log(`lxc launch ${image} ${name}`);
+    await run('lxc', ['launch', image, name], 300000, streamToLog(log));
+  }
   log('コンテナを起動中...');
   await waitRunning(name);
   log('起動完了');

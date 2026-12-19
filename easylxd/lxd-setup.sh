@@ -283,21 +283,45 @@ fi
 #    加えて EasyLXD の workspace/lxd-data 共有で使う raw.idmap "both 1000 1000"
 #    のため root:1000:1 の委譲も必要。
 # ------------------------------------------------------------
-if [ "$IS_ARCH" = true ] || [ "$IS_DEBIAN" = true ]; then
+if [ "$IS_ARCH" = true ]; then
   for f in /etc/subuid /etc/subgid; do
     if [ ! -f "$f" ]; then
       echo "[RUN]  $f を作成します..."
-      touch "$f"
+      $SUDO touch "$f"
     fi
     if grep -q '^root:1000000:1000000000' "$f" && grep -q '^root:1000:1' "$f"; then
       echo "[SKIP] $f の root マッピングは設定済みです"
     else
       echo "[RUN]  $f の root マッピングを設定します..."
       grep -v '^root:' "$f" > "$f.tmp" || true
-      cat "$f.tmp" > "$f"
+      $SUDO cp "$f.tmp" "$f"
       rm -f "$f.tmp"
-      echo 'root:1000000:1000000000' >> "$f"
-      echo 'root:1000:1' >> "$f"
+      echo 'root:1000000:1000000000' | $SUDO tee -a "$f" >/dev/null
+      echo 'root:1000:1' | $SUDO tee -a "$f" >/dev/null
+    fi
+  done
+fi
+
+# Debian apt版LXDは _lxd ユーザーのsubuid/subgid範囲 (例: _lxd:165536:10000001)
+# をコンテナのidmapに使うが、LXDデーモンはrootで動くため、newuidmapが
+# 「uid range ... not allowed」で拒否してコンテナが起動しない。
+# rootにも同じ範囲と、raw.idmap "both 1000 1000" 用の root:1000:1 を委譲する。
+if [ "$IS_DEBIAN" = true ]; then
+  for f in /etc/subuid /etc/subgid; do
+    if [ ! -f "$f" ]; then
+      echo "[RUN]  $f を作成します..."
+      $SUDO touch "$f"
+    fi
+    LXD_RANGE=$(grep '^_lxd:' "$f" | head -n1 | cut -d: -f2-3)
+    if [ -n "$LXD_RANGE" ] && ! grep -qx "root:$LXD_RANGE" "$f"; then
+      echo "[RUN]  $f に root:$LXD_RANGE を追加します (_lxd範囲のroot委譲)..."
+      echo "root:$LXD_RANGE" | $SUDO tee -a "$f" >/dev/null
+    else
+      echo "[SKIP] $f の root への _lxd範囲委譲は設定済みです"
+    fi
+    if ! grep -qx 'root:1000:1' "$f"; then
+      echo "[RUN]  $f に root:1000:1 を追加します..."
+      echo 'root:1000:1' | $SUDO tee -a "$f" >/dev/null
     fi
   done
 fi

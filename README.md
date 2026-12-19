@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.12**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.13**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.13 の主な変更点
+
+- EasyLXD で Debian 上にインスタンスを作成すると起動に失敗する問題を修正しました。Debian apt 版 LXD は `_lxd` ユーザーの subuid/subgid 範囲をコンテナの idmap に使いますが、LXD デーモンは root で動くため `newuidmap` が「uid range ... not allowed」で拒否していました。`easylxd/lxd-setup.sh` の Debian 分岐で、root にも `_lxd` と同じ範囲と `root:1000:1` を委譲するようにしました。あわせて、apt 版 LXD 5.0 の AppArmor プロファイルでは systemd 256 以降のコンテナ (Ubuntu 26.04 等) で networkd/journald が `243/CREDENTIALS` で失敗し IPv4 が付かないため、Debian ホストでのインスタンス作成時は起動前に `raw.apparmor` で `userns,` と `mount,` を許可するようにしました。
 
 ## v1.1.12 の主な変更点
 
