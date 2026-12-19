@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.6")
+app = FastAPI(title="debian-UI", version="v1.1.7")
 
 
 @app.middleware("http")
@@ -6721,6 +6721,173 @@ async def lid_switch_set(req: Request):
         return {"success": True,
                 "message": "無効にしました。蓋を閉じると通常通りスリープします。",
                 **_lid_switch_state()}
+
+
+# --- 8.6b 画面をブランクにしない設定 (Xfce power manager + X11 DPMS) ---
+# xfce4-power-manager の消灯設定を無効化し、X11 側の DPMS / スクリーンセーバーも
+# オフにする。ログイン時に再適用されるよう autostart も置く。
+NO_BLANK_PROPS = (
+    ("dpms-enabled", "bool", "false"),
+    ("blank-on-ac", "int", "0"),
+    ("blank-on-battery", "int", "0"),
+    ("dpms-on-ac-sleep", "int", "0"),
+    ("dpms-on-ac-off", "int", "0"),
+    ("dpms-on-battery-sleep", "int", "0"),
+    ("dpms-on-battery-off", "int", "0"),
+)
+NO_BLANK_SCRIPT_CONTENT = """#!/bin/bash
+export DISPLAY="${DISPLAY:-:0}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}"
+
+# xfce4-power-manager
+P=/xfce4-power-manager
+for kv in \\
+  "dpms-enabled bool false" \\
+  "blank-on-ac int 0" \\
+  "blank-on-battery int 0" \\
+  "dpms-on-ac-sleep int 0" \\
+  "dpms-on-ac-off int 0" \\
+  "dpms-on-battery-sleep int 0" \\
+  "dpms-on-battery-off int 0"; do
+  set -- $kv
+  xfconf-query -c xfce4-power-manager -p "$P/$1" -t "$2" -s "$3" 2>/dev/null \\
+    || xfconf-query -c xfce4-power-manager -p "$P/$1" -n -t "$2" -s "$3" 2>&1 | sed "s/^/[$1] /"
+done
+
+# X11 側
+xset s off
+xset -dpms
+xset s noblank
+xset q | grep -A3 -E 'Screen Saver|DPMS'
+
+# スクリーンセーバー/ロッカーの有無
+pgrep -a -f 'xfce4-screensaver|light-locker|xscreensaver' || echo "screensaver: none running"
+"""
+NO_BLANK_AUTOSTART_CONTENT = (
+    "[Desktop Entry]\n"
+    "Type=Application\n"
+    "Name=Disable screen blanking\n"
+    "Exec=sh -c 'xset s off; xset -dpms; xset s noblank'\n"
+    "Terminal=false\n"
+)
+
+
+def _no_blank_paths(home: str) -> tuple[str, str]:
+    return (
+        os.path.join(home, "no-blank.sh"),
+        os.path.join(home, ".config", "autostart", "no-blank.desktop"),
+    )
+
+
+async def _no_blank_write_file(username: str, path: str, content: str) -> bool:
+    """対象ユーザーとしてファイルに内容を書き込む (所有者もそのユーザーになる)。"""
+    directory = os.path.dirname(path)
+    cmd = (
+        f"{_as_user_cmd(username, 'mkdir -p ' + shlex.quote(directory))}"
+        f" && printf %s {shlex.quote(content)} | "
+        f"{_as_user_cmd(username, 'tee ' + shlex.quote(path))} >/dev/null"
+    )
+    r = await run_cmd(cmd, timeout=30)
+    return r["returncode"] == 0
+
+
+def _no_blank_session_cmd(username: str, uid: int, inner: str) -> str:
+    """ユーザーセッションの環境変数を補って、対象ユーザーとしてシェルを実行する。"""
+    env = (
+        f"DISPLAY=${{DISPLAY:-:0}} "
+        f"XDG_RUNTIME_DIR=/run/user/{uid} "
+        f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"
+    )
+    return _as_user_cmd(username, f"env {env} sh -c {shlex.quote(inner)}")
+
+
+async def _no_blank_state() -> dict:
+    """画面ブランク抑止の現在状態を返す。enabled は autostart 登録の有無。"""
+    username, home, _shell = get_primary_user()
+    script_path, autostart_path = _no_blank_paths(home)
+    enabled = os.path.isfile(autostart_path)
+    values: dict = {}
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        uid = -1
+    if uid >= 0 and os.path.isdir(f"/run/user/{uid}"):
+        r = await run_cmd(
+            _no_blank_session_cmd(username, uid, "xfconf-query -c xfce4-power-manager -lv 2>/dev/null"),
+            timeout=10,
+        )
+        for line in (r["stdout"] or "").splitlines():
+            parts = line.rsplit(None, 1)
+            if len(parts) == 2 and parts[0].startswith("/xfce4-power-manager/"):
+                values[parts[0].rsplit("/", 1)[-1]] = parts[1].strip()
+    if enabled:
+        summary = ", ".join(f"{k}={values[k]}" for k, _t, _v in NO_BLANK_PROPS if k in values)
+        detail = "有効 (画面をブランクにしません。ログイン時にも自動適用されます" + (f": {summary})" if summary else ")")
+    else:
+        detail = "無効 (画面がブランクになる場合があります)"
+    return {
+        "enabled": enabled,
+        "values": values,
+        "detail": detail,
+        "script": script_path,
+        "autostart_file": autostart_path,
+        "script_installed": os.path.isfile(script_path),
+    }
+
+
+@app.get("/api/system/no-blank")
+async def no_blank_status():
+    """画面ブランク抑止の状態を返す。"""
+    return await _no_blank_state()
+
+
+@app.post("/api/system/no-blank")
+async def no_blank_set(req: Request):
+    """画面ブランク抑止の有効/無効を切り替える。"""
+    data = await _get_json(req)
+    enable = data.get("enable", True)
+    if isinstance(enable, str):
+        enable = enable.strip().lower() not in ("false", "0", "no", "off", "disable")
+    enable = bool(enable)
+    username, home, _shell = get_primary_user()
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return {"success": False, "message": f"ユーザー {username} が見つかりません。"}
+    script_path, autostart_path = _no_blank_paths(home)
+    if enable:
+        if not await _no_blank_write_file(username, script_path, NO_BLANK_SCRIPT_CONTENT):
+            return {"success": False, "message": "no-blank.sh の配置に失敗しました。", **await _no_blank_state()}
+        r = await run_cmd(_as_user_cmd(username, f"chmod 0755 {shlex.quote(script_path)}"), timeout=30)
+        if r["returncode"] != 0:
+            return {"success": False,
+                    "message": f"no-blank.sh の実行権限付与に失敗しました: {(r['stderr'] or r['stdout']).strip()[:300]}"}
+        await _no_blank_write_file(username, autostart_path, NO_BLANK_AUTOSTART_CONTENT)
+        r = await run_cmd(_no_blank_session_cmd(username, uid, shlex.quote(script_path)), timeout=60)
+        output = ((r["stdout"] or "") + (r["stderr"] or "")).strip()
+        if r["returncode"] != 0 and not output:
+            return {"success": False, "message": "no-blank.sh の実行に失敗しました。", **await _no_blank_state()}
+        return {"success": True,
+                "message": "有効にしました。画面をブランクにしない設定を適用しました (ログイン時にも自動適用されます)。",
+                "output": output[-2000:],
+                **await _no_blank_state()}
+    # 無効化: autostart とスクリプトを削除し、xfconf プロパティと X11 側を元に戻す
+    await run_cmd(_as_user_cmd(username, f"rm -f {shlex.quote(autostart_path)} {shlex.quote(script_path)}"), timeout=30)
+    removes = "; ".join(
+        f"xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/{key} -r 2>/dev/null; true"
+        for key, _t, _v in NO_BLANK_PROPS
+    )
+    r = await run_cmd(
+        _no_blank_session_cmd(username, uid, removes + "; xset s on; xset +dpms; xset s blank; true"),
+        timeout=60,
+    )
+    if r["returncode"] != 0:
+        return {"success": False,
+                "message": f"無効化に失敗しました: {(r['stderr'] or r['stdout']).strip()[:500]}",
+                **await _no_blank_state()}
+    return {"success": True,
+            "message": "無効にしました。画面のブランクは通常通り動作します。",
+            **await _no_blank_state()}
 
 
 # --- 8.7 セキュリティ設定 (SSH) ---

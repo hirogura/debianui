@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.6**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.7**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.7 の主な変更点
+
+- 「アプリ/設定」の「設定」カードに「画面をブランクにしない」項目を追加しました (「ノートPCで画面を閉じてもスリープしない」の上)。「有効」で `~/no-blank.sh` を配置して実行し、xfce4-power-manager の消灯設定を無効化 (dpms-enabled / blank-on-* / dpms-on-*-sleep/off) するとともに X11 の DPMS・スクリーンセーバーをオフにします。ログイン時に自動適用されるよう autostart (`no-blank.desktop`) も登録します。「無効」で autostart・スクリプト・xfconf プロパティを削除して元に戻します。
 
 ## v1.1.6 の主な変更点
 

@@ -3633,6 +3633,7 @@ async function loadAppsPage() {
   await loadAppsShortcuts();
   await loadVentoyUI();
   await loadSpeedtestStatus();
+  await loadNoBlank();
   await loadLidSwitch();
   await loadBingWallpaper();
   await loadSecuritySettings();
@@ -4768,6 +4769,85 @@ async function setLidSwitch(enable) {
         statusEl.className = 'status-msg show error';
         statusEl.textContent = data.message || '設定に失敗しました。';
       }
+    }
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+  } finally {
+    if (btnEnable) btnEnable.disabled = false;
+    if (btnDisable) btnDisable.disabled = false;
+  }
+}
+
+// --- 設定: 画面をブランクにしない (xfce4-power-manager + X11 DPMS) ---
+async function loadNoBlank() {
+  const badgeEl = document.getElementById('no-blank-badge');
+  const detailEl = document.getElementById('no-blank-detail');
+  const statusEl = document.getElementById('no-blank-status');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  if (statusEl) { statusEl.className = 'status-msg'; statusEl.textContent = ''; }
+  try {
+    const resp = await fetch('/api/system/no-blank');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderNoBlank(data);
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `状態取得エラー: ${e.message}`;
+    }
+  }
+}
+
+function renderNoBlank(data) {
+  const badgeEl = document.getElementById('no-blank-badge');
+  const detailEl = document.getElementById('no-blank-detail');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = data.enabled
+    ? '<span class="badge badge-active">有効</span>'
+    : '<span class="badge badge-other">無効</span>';
+  if (detailEl) detailEl.textContent = data.detail || '';
+}
+
+async function setNoBlank(enable) {
+  const statusEl = document.getElementById('no-blank-status');
+  const btnEnable = document.getElementById('btn-no-blank-enable');
+  const btnDisable = document.getElementById('btn-no-blank-disable');
+  if (!confirm(enable
+    ? '「画面をブランクにしない」を有効にしますか？\nXfce の電源管理で画面消灯を無効化し、X11 の DPMS / スクリーンセーバーもオフにします (ログイン時にも自動適用されます)。'
+    : '「画面をブランクにしない」を無効にしますか？\nautostart とスクリプトを削除し、設定を元に戻します。')) return;
+  if (btnEnable) btnEnable.disabled = true;
+  if (btnDisable) btnDisable.disabled = true;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> 設定を適用中...';
+  }
+  try {
+    const resp = await fetch('/api/system/no-blank', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (data.success) {
+      if (statusEl) {
+        statusEl.className = 'status-msg show success';
+        statusEl.textContent = data.message || '設定を適用しました。';
+      }
+      renderNoBlank(data);
+      showStatus(data.message || '設定を適用しました', 'success');
+    } else {
+      if (statusEl) {
+        statusEl.className = 'status-msg show error';
+        statusEl.textContent = data.message || '設定に失敗しました。';
+      }
+      renderNoBlank(data);
     }
   } catch (e) {
     if (statusEl) {
