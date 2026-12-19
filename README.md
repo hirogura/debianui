@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.15**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.16**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.16 の主な変更点
+
+- 「AIブラウザ」の OpenCode Desktop「noVNC同時表示」で開く分割ウィンドウ (`static/novnc-screen.html`) の「両方再読み込み」ボタンの左に「切断」ボタンを追加しました。右ペイン (noVNC) だけを切断し、切断中は自動再接続も止めます。ボタンは「再接続」に切り替わり、押すと右ペインだけ再接続します。「両方再読み込み」でも切断状態は解除されます。
 
 ## v1.1.15 の主な変更点
 

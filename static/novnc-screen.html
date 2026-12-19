@@ -23,6 +23,7 @@
 <div id="bar">
   <span><b>OpenCode</b>（左）＋ <b>このPCの画面</b>（右・noVNC）</span>
   <span class="spacer"></span>
+  <button id="btn-disconnect" type="button">切断</button>
   <button id="btn-reload" type="button">両方再読み込み</button>
   <button id="btn-swap" type="button">左右入替</button>
   <button id="btn-zenkaku" type="button" title="IMEのオン/オフ (半角/全角キー)">半角/全角</button>
@@ -89,6 +90,8 @@
     right.src = vncUrl() + "?r=" + Date.now() + "#" + hash;
   }
   function load() {
+    vncDisconnected = false;
+    document.getElementById("btn-disconnect").textContent = "切断";
     left.src = ocUrl();
     loadRight();
   }
@@ -97,9 +100,11 @@
   // noVNC 自身が再接続を続けるので、ここでは長めの間隔で再読み込みする。
   var autoReloadTimer = null;
   var autoReloading = false;
+  var vncDisconnected = false; // 「切断」ボタンで手動切断中は自動再接続しない
   window.addEventListener("message", function (e) {
     if (e.origin !== location.origin) return;
     if (!e.data || e.data.type !== "ubuntu-novnc-disconnected") return;
+    if (vncDisconnected) return;
     if (autoReloadTimer) clearTimeout(autoReloadTimer);
     autoReloadTimer = setTimeout(function () {
       if (autoReloading) return;
@@ -112,6 +117,19 @@
   load();
 
   document.getElementById("btn-reload").addEventListener("click", load);
+  // 右ペイン (noVNC) だけ切断/再接続する。切断中は自動再接続も止める。
+  document.getElementById("btn-disconnect").addEventListener("click", function () {
+    if (vncDisconnected) {
+      vncDisconnected = false;
+      this.textContent = "切断";
+      loadRight();
+    } else {
+      vncDisconnected = true;
+      if (autoReloadTimer) clearTimeout(autoReloadTimer);
+      right.src = "about:blank";
+      this.textContent = "再接続";
+    }
+  });
   // 半角/全角キー (XK_Zenkaku_Hankaku = 0xff2a) を右ペインの noVNC へ送信して IME を切り替える。
   document.getElementById("btn-zenkaku").addEventListener("click", function () {
     if (right && right.contentWindow) {
