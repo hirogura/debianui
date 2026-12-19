@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.2")
+app = FastAPI(title="debian-UI", version="v1.1.3")
 
 
 @app.middleware("http")
@@ -4728,22 +4728,48 @@ async def opencode_desktop_user():
 
 
 def _opencode_bin(home: str) -> str:
-    """service / pair に対応する opencode を解決して返す。
+    """service / pair に対応する opencode CLI を解決して返す。
 
-    指定ユーザーのホームにある公式インストーラ配置の
-    ~/.opencode/bin/opencode を優先し、無ければ /usr/bin/opencode、
-    PATH の opencode の順に探す。service サブコマンドが存在するものだけを採用する。
+    指定ユーザー (サービス所有者) のホームにある公式インストーラ配置の
+    ~/.opencode/bin/opencode を優先する。サービス所有者と CLI を導入した
+    ユーザーが食い違う場合 (selfcode が root で CLI を起動して 49374 を
+    占有するなど) でも見つかるよう、プライマリユーザーと root の導入先
+    も探す (pair / service restart は所有者として実行すれば、バイナリの
+    置き場所は所有者のホームでなくてよい)。
+
+    Desktop (.deb) の /usr/bin/opencode は GUI アプリ (Rune 製) で
+    CLI ではない。`service --help` でも rc=0 を返すため、その判定だけでは
+    GUI を採用してしまい、起動時に "rune: no GPU: ..." で失敗する。
+    --version の出力に "rune" を含むものは Desktop とみなして除外する
+    (selfcode の isOpencodeDesktopBin と同じ判定)。
     """
-    candidates = [
-        os.path.join(home, ".opencode", "bin", "opencode"),
-        "/usr/bin/opencode",
-        "/usr/local/bin/opencode",
-    ]
-    found = shutil.which("opencode")
-    if found and found not in candidates:
-        candidates.append(found)
+    candidates: list[str] = []
+
+    def _add(path: str) -> None:
+        if path and path not in candidates:
+            candidates.append(path)
+
+    _add(os.path.join(home, ".opencode", "bin", "opencode"))
+    try:
+        _add(os.path.join(get_primary_user()[1], ".opencode", "bin", "opencode"))
+    except Exception:
+        pass
+    _add("/root/.opencode/bin/opencode")
+    _add("/usr/local/bin/opencode")
+    _add("/usr/bin/opencode")
+    _add(shutil.which("opencode") or "")
     for candidate in candidates:
         if not os.access(candidate, os.X_OK):
+            continue
+        try:
+            version = subprocess.run(
+                [candidate, "--version"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if "rune" in (version.stdout or "").lower():
             continue
         try:
             probe = subprocess.run(

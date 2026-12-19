@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.2**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.3**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.3 の主な変更点
+
+- OpenCode Desktop 導入後、selfcode で opencode CLI を導入・使用すると「Pairing linkを表示」が `rune: no GPU: ... failed to connect to Wayland` で失敗する問題を修正しました。selfcode が root で CLI を起動すると 49374 の待ち受け所有者が root になり、ペアリング時のバイナリ解決が所有者ホーム (`/root`) に CLI が無くて Desktop (.deb) の GUI バイナリ (`/usr/bin/opencode`、Rune 製、`service --help` でも rc=0) を採用していました。`_opencode_bin` で `--version` に "rune" を含む GUI バイナリを除外し、プライマリユーザーと root の CLI 導入先 (`~/.opencode/bin/opencode` 等) も探すようにしました (pair / サービス再起動は所有者として実行)。
 
 ## v1.1.2 の主な変更点
 
