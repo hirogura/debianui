@@ -2434,6 +2434,7 @@ function renderVncCard(data) {
           <button type="button" class="btn btn-sm ${vncSize === 'm' ? 'btn-primary' : 'btn-secondary'}" data-vnc-size="m" onclick="setVncSize('m')">中</button>
           <button type="button" class="btn btn-sm ${vncSize === 'l' ? 'btn-primary' : 'btn-secondary'}" data-vnc-size="l" onclick="setVncSize('l')">大</button>
         </span>
+        <button class="btn btn-secondary" id="btn-vnc-zenkaku" onclick="sendVncZenkakuHankaku()" disabled>半角/全角</button>
         <button class="btn btn-secondary" id="btn-vnc-fullscreen" onclick="toggleVncFullscreen()" disabled>全画面</button>
         <button class="btn btn-secondary" id="btn-vnc-disconnect" onclick="disconnectRemoteDesktopVnc()" disabled>切断</button>
         <button class="btn btn-primary" id="btn-vnc-connect" onclick="connectRemoteDesktopVnc()">VNCで接続</button>
@@ -2534,6 +2535,8 @@ async function connectRemoteDesktopVnc() {
     if (disconnectBtn) disconnectBtn.disabled = false;
     const fullscreenBtn = document.getElementById('btn-vnc-fullscreen');
     if (fullscreenBtn) fullscreenBtn.disabled = false;
+    const zenkakuBtn = document.getElementById('btn-vnc-zenkaku');
+    if (zenkakuBtn) zenkakuBtn.disabled = false;
     showRemoteDesktopStatus(data.message || 'VNCで接続しました', 'success');
     sessionEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (e) {
@@ -2553,6 +2556,8 @@ function disconnectRemoteDesktopVnc() {
   if (disconnectBtn) disconnectBtn.disabled = true;
   const fullscreenBtn = document.getElementById('btn-vnc-fullscreen');
   if (fullscreenBtn) fullscreenBtn.disabled = true;
+  const zenkakuBtn = document.getElementById('btn-vnc-zenkaku');
+  if (zenkakuBtn) zenkakuBtn.disabled = true;
   showRemoteDesktopStatus('VNCを切断しました（VNCサーバー自体は次回の接続を速くするため起動したままです）', 'info');
 }
 
@@ -2561,6 +2566,18 @@ function toggleVncFullscreen() {
   if (!el || el.style.display === 'none') return;
   if (document.fullscreenElement) document.exitFullscreen();
   else if (el.requestFullscreen) el.requestFullscreen();
+}
+
+// 「半角/全角」ボタン: noVNC (同一オリジン iframe) へ postMessage で
+// XK_Zenkaku_Hankaku (0xff2a) の keysym を渡し、受け側 (vmmanager/novnc/app/ui.js)
+// が UI.sendKey で送信する。down 省略 = 押して離す。
+function sendVncZenkakuHankaku() {
+  const frame = document.getElementById('vnc-frame');
+  if (!frame || !frame.contentWindow) return;
+  frame.contentWindow.postMessage(
+    { type: 'ubuntu-novnc-send-key', keysym: 0xff2a, code: '' },
+    location.origin
+  );
 }
 
 // IronRDP の WASM は debian-UI と同一オリジンで配信する (公開ポート追加なし)。

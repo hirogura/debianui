@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.14**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.15**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.15 の主な変更点
+
+- 「リモート操作」の VNC カードで、「全画面」ボタンの左に「半角/全角」ボタンを追加しました。押すと noVNC (同一オリジン iframe) へ postMessage で `XK_Zenkaku_Hankaku` (0xff2a) の keysym を渡し、接続先の IME を切り替えます。受け側の処理は同梱 noVNC (`vmmanager/novnc/app/ui.js`) に移植元から入っていたもので、親画面側のボタンだけが欠けていました。接続中のみ有効になります。
 
 ## v1.1.14 の主な変更点
 
