@@ -568,6 +568,11 @@ EOU
         systemctl enable debian-isopart-swapfile.service >/dev/null 2>&1 \
             || die "swapfile 作成サービスの有効化に失敗しました"
         echo "  再起動後に /swapfile ($(human $SWAPFILE_BYTES)) を作成します (debian-isopart-swapfile.service)"
+        # swap パーティションを削除したため initramfs の resume 設定を無効化する。
+        # 旧 UUID が残っていると local-premount/resume が「Waiting for suspend/resume
+        # device」でデバイスを探し、約30秒起動が遅れる (カーソル点滅の原因)。
+        mkdir -p /etc/initramfs-tools/conf.d
+        printf 'RESUME=none\n' > /etc/initramfs-tools/conf.d/resume
     fi
 
     # ---------- job を記録 (最後に書く: ここから先は次回起動で自動実行) ----------
