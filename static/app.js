@@ -3913,7 +3913,7 @@ function buildAppInstallScript(keys) {
     ],
     thunderbird: [
       "echo '==> Thunderbird をインストールします'",
-      "sudo apt-get install -y thunderbird && (sudo apt-get install -y thunderbird-locale-ja || true)"
+      "sudo apt-get install -y thunderbird && (sudo apt-get install -y thunderbird-l10n-ja || sudo apt-get install -y thunderbird-locale-ja || true)"
     ],
     libreoffice: [
       "echo '==> LibreOffice をインストールします'",

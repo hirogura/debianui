@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.13**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.14**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.14 の主な変更点
+
+- ubuntu-ui 移植時のパッケージ名の取りこぼし2件を修正しました。「アプリ/設定」の Thunderbird 導入で日本語化パッケージが Ubuntu 名の `thunderbird-locale-ja` だったため Debian では静かに失敗していたのを、Debian 名の `thunderbird-l10n-ja` を先に試すようにしました。あわせて selfcode のブラウザ依存導入 (Hermes / ヘッドレスブラウザ用) で `chromium-browser`・`libatk1.0-0`・`libcups2` という Ubuntu 名しか試しておらず Debian 13 で全部失敗していたため、Debian 名 (`chromium`・`libatk1.0-0t64`・`libcups2t64`) のフォールバックを追加しました。
 
 ## v1.1.13 の主な変更点
 
