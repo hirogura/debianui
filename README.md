@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.19**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.20**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.20 の主な変更点
+
+- 「アプリ/設定」の「デスクトップショートカット」カードの下に「パネル2へ追加」カードを追加しました。デスクトップショートカットと同じ項目 (Chrome / Edge / Thunderbird / LibreOffice 各アプリ / VLC) を、Xfce のパネル2にランチャーとして追加できます。追加済みかどうかはパネル2の既存ランチャーから判定し、登録は xfconf 経由で行うため稼働中のパネルに即時反映されます。
 
 ## v1.1.19 の主な変更点
 

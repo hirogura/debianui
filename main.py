@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.19")
+app = FastAPI(title="debian-UI", version="v1.1.20")
 
 
 @app.middleware("http")
@@ -4381,6 +4381,175 @@ async def apps_shortcuts_create(req: Request):
             results[key] = {"success": False, "message": str(e)}
     success = all(v["success"] for v in results.values())
     summary = ", ".join(f"{SHORTCUT_DEFS[k]['label']}: {'OK' if v['success'] else 'NG'}" for k, v in results.items())
+    return {"success": success, "results": results, "message": summary}
+
+
+# --- パネル2へ追加 (Xfce パネル2にランチャーを追加) ---
+def _panel2_config(home: str) -> dict:
+    """xfce4-panel.xml からパネル2のプラグイン構成を読む。"""
+    import xml.etree.ElementTree as ET
+
+    xml_path = os.path.join(
+        home, ".config", "xfce4", "xfconf", "xfce-perchannel-xml", "xfce4-panel.xml")
+    result = {"exists": os.path.isfile(xml_path), "plugin_ids": [], "plugins": {}}
+    if not result["exists"]:
+        return result
+    try:
+        root = ET.parse(xml_path).getroot()
+    except Exception:
+        return result
+    for prop in root.iter("property"):
+        name = prop.get("name") or ""
+        if name == "panel-2":
+            for sub in prop.iter("property"):
+                if sub.get("name") == "plugin-ids":
+                    result["plugin_ids"] = [
+                        int(v.get("value")) for v in sub.findall("value")
+                        if (v.get("value") or "").isdigit()
+                    ]
+        elif name.startswith("plugin-") and name[7:].isdigit():
+            items = []
+            for sub in prop.findall("property"):
+                if sub.get("name") == "items":
+                    items = [v.get("value") or "" for v in sub.findall("value")]
+            result["plugins"][int(name[7:])] = {
+                "type": prop.get("value") or "", "items": items}
+    return result
+
+
+def _panel2_launcher_files(home: str, cfg: dict) -> list[str]:
+    """パネル2のランチャーが参照する .desktop ファイル一覧。"""
+    files = []
+    for pid in cfg["plugin_ids"]:
+        plugin = cfg["plugins"].get(pid) or {}
+        if plugin.get("type") != "launcher":
+            continue
+        for item in plugin.get("items") or []:
+            files.append(os.path.join(
+                home, ".config", "xfce4", "panel", f"launcher-{pid}", item))
+    return files
+
+
+def _desktop_exec_line(path: str) -> str:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fp:
+            for line in fp:
+                if line.startswith("Exec="):
+                    return line.strip()
+    except OSError:
+        pass
+    return ""
+
+
+def _run_as_user_session(username: str, argv: list[str]) -> subprocess.CompletedProcess:
+    """ユーザーの既存セッションバスに直結してコマンドを実行する。"""
+    pw = pwd.getpwnam(username)
+    runtime = f"/run/user/{pw.pw_uid}"
+    env_vars = [
+        f"XDG_RUNTIME_DIR={runtime}",
+        f"DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus",
+        f"HOME={pw.pw_dir}",
+    ]
+    if IS_ROOT:
+        cmd = ["sudo", "-u", username, "env", *env_vars, *argv]
+    else:
+        cmd = ["env", *env_vars, *argv]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+
+
+@app.get("/api/apps/panel2")
+async def apps_panel2_list():
+    """パネル2へ追加可能な項目一覧 (ソース有無・追加済み) を返す。"""
+    username, home, _shell = get_primary_user()
+    cfg = await asyncio.to_thread(_panel2_config, home)
+    launcher_files = await asyncio.to_thread(_panel2_launcher_files, home, cfg)
+    launcher_names = {os.path.basename(f) for f in launcher_files}
+    launcher_execs = {
+        _desktop_exec_line(f) for f in launcher_files if os.path.isfile(f)}
+    items = []
+    for key, spec in SHORTCUT_DEFS.items():
+        src_path = await asyncio.to_thread(_find_desktop_source, spec["candidates"], home)
+        added = f"{key}.desktop" in launcher_names or (
+            bool(src_path) and _desktop_exec_line(src_path) in launcher_execs
+            and _desktop_exec_line(src_path) != "")
+        items.append({
+            "key": key,
+            "label": spec["label"],
+            "source_found": bool(src_path),
+            "created": added,
+        })
+    return {"panel2_exists": bool(cfg["plugin_ids"]), "shortcuts": items}
+
+
+@app.post("/api/apps/panel2")
+async def apps_panel2_add(req: Request):
+    """チェックされた項目を Xfce パネル2にランチャーとして追加する。"""
+    data = await _get_json(req)
+    keys = data.get("shortcuts") or []
+    if not isinstance(keys, list) or not keys:
+        raise HTTPException(status_code=400, detail="shortcuts are required")
+    clean = [k for k in keys if k in SHORTCUT_DEFS]
+    if not clean:
+        raise HTTPException(status_code=400, detail="invalid shortcuts")
+    username, home, _shell = get_primary_user()
+
+    def _add_one(key: str) -> dict:
+        cfg = _panel2_config(home)
+        if not cfg["plugin_ids"]:
+            return {"success": False, "message": "パネル2が見つかりません (Xfceパネル設定を確認してください)"}
+        src = _find_desktop_source(SHORTCUT_DEFS[key]["candidates"], home)
+        if not src:
+            return {"success": False, "message": ".desktop ファイルが見つかりません (アプリ未インストールの可能性)"}
+        launcher_files = _panel2_launcher_files(home, cfg)
+        if f"{key}.desktop" in {os.path.basename(f) for f in launcher_files}:
+            return {"success": True, "message": "追加済みです"}
+        new_id = max(list(cfg["plugins"].keys()) + cfg["plugin_ids"]) + 1
+        launcher_dir = os.path.join(home, ".config", "xfce4", "panel", f"launcher-{new_id}")
+        os.makedirs(launcher_dir, exist_ok=True)
+        _chown_user(launcher_dir, username)
+        dest = os.path.join(launcher_dir, f"{key}.desktop")
+        import shutil as _shutil
+        _shutil.copyfile(src, dest)
+        os.chmod(dest, 0o755)
+        _chown_user(dest, username)
+        # xfconf 経由で登録する (稼働中のパネルに即時反映させるため)
+        r = _run_as_user_session(username, [
+            "xfconf-query", "-c", "xfce4-panel",
+            "-p", f"/plugins/plugin-{new_id}", "-n", "-t", "string", "-s", "launcher"])
+        if r.returncode != 0:
+            return {"success": False, "message": f"xfconf 登録に失敗しました: {(r.stderr or r.stdout).strip()}"}
+        r = _run_as_user_session(username, [
+            "xfconf-query", "-c", "xfce4-panel",
+            "-p", f"/plugins/plugin-{new_id}/items", "-n", "-a",
+            "-t", "string", "-s", f"{key}.desktop"])
+        if r.returncode != 0:
+            return {"success": False, "message": f"xfconf 登録に失敗しました: {(r.stderr or r.stdout).strip()}"}
+        # 既存ランチャーの直後へ挿入する (無ければ末尾)
+        ids = list(cfg["plugin_ids"])
+        insert_at = len(ids)
+        for idx, pid in enumerate(ids):
+            if (cfg["plugins"].get(pid) or {}).get("type") == "launcher":
+                insert_at = idx + 1
+        ids.insert(insert_at, new_id)
+        argv = ["xfconf-query", "-c", "xfce4-panel",
+                "-p", "/panels/panel-2/plugin-ids", "-a"]
+        for pid in ids:
+            argv += ["-t", "int", "-s", str(pid)]
+        r = _run_as_user_session(username, argv)
+        if r.returncode != 0:
+            return {"success": False, "message": f"xfconf 登録に失敗しました: {(r.stderr or r.stdout).strip()}"}
+        return {"success": True, "message": f"パネル2に追加しました (launcher-{new_id})"}
+
+    results: dict = {}
+    for key in dict.fromkeys(clean):
+        try:
+            results[key] = await asyncio.to_thread(_add_one, key)
+        except Exception as e:
+            results[key] = {"success": False, "message": str(e)}
+    success = all(v["success"] for v in results.values())
+    summary = ", ".join(
+        f"{SHORTCUT_DEFS[k]['label']}: {'OK' if v['success'] else 'NG'}"
+        for k, v in results.items())
     return {"success": success, "results": results, "message": summary}
 
 

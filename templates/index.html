@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">debian-UI<span class="logo-version">v1.1.19</span></span>
+        <span class="logo-text">debian-UI<span class="logo-version">v1.1.20</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -888,6 +888,16 @@
         <div id="apps-shortcut-status" class="status-msg"></div>
         <div style="display:flex;justify-content:flex-end;margin-top:0.5rem;">
           <button class="btn btn-primary" id="btn-apps-shortcut" onclick="createSelectedShortcuts()">ショートカット作成</button>
+        </div>
+      </div>
+
+      <h2>パネル2へ追加</h2>
+      <div class="stat-card" style="margin-bottom:1rem;">
+        <p class="muted" style="margin-bottom:0.75rem;">追加したい項目にチェックを入れて「パネル2に追加」を押してください。Xfce のパネル2にランチャーとして追加します。</p>
+        <div id="apps-panel2-list"><p class="muted">読み込み中...</p></div>
+        <div id="apps-panel2-status" class="status-msg"></div>
+        <div style="display:flex;justify-content:flex-end;margin-top:0.5rem;">
+          <button class="btn btn-primary" id="btn-apps-panel2" onclick="addSelectedToPanel2()">パネル2に追加</button>
         </div>
       </div>
 

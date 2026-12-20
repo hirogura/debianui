@@ -3654,6 +3654,7 @@ async function loadAppsPage() {
   await loadDesktopEnvironment();
   await loadAppsStatus();
   await loadAppsShortcuts();
+  await loadAppsPanel2();
   await loadVentoyUI();
   await loadSpeedtestStatus();
   await loadNoBlank();
@@ -4214,6 +4215,75 @@ async function createSelectedShortcuts() {
     statusEl.textContent = data.message || '';
     showStatus(data.message || 'ショートカットを作成しました', data.success ? 'success' : 'error');
     loadAppsShortcuts();
+  } catch (e) {
+    btn.disabled = false;
+    statusEl.className = 'status-msg show error';
+    statusEl.textContent = `エラー: ${e.message}`;
+  }
+}
+
+// --- パネル2へ追加 ---
+async function loadAppsPanel2() {
+  const listEl = document.getElementById('apps-panel2-list');
+  const statusEl = document.getElementById('apps-panel2-status');
+  if (!listEl) return;
+  listEl.innerHTML = '<p class="muted"><span class="spinner"></span> パネル2情報を取得中...</p>';
+  try {
+    const resp = await fetch('/api/apps/panel2');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    const items = data.shortcuts || [];
+    if (!data.panel2_exists) {
+      listEl.innerHTML = '<p class="muted">パネル2が見つかりません (Xfceパネル設定を確認してください)。</p>';
+    } else {
+      listEl.innerHTML = items.map(it => {
+        const badge = it.created
+          ? '<span class="badge badge-active">追加済み</span>'
+          : it.source_found
+            ? '<span class="badge badge-other">未追加</span>'
+            : '<span class="badge badge-warn">アプリ未導入</span>';
+        const disabled = it.source_found && !it.created ? '' : 'disabled';
+        return `
+          <div style="display:flex;gap:0.6rem;align-items:center;padding:0.35rem 0;border-bottom:1px solid var(--border);">
+            <input type="checkbox" class="apps-panel2-check" value="${escapeHtml(it.key)}" ${disabled}>
+            <span style="flex:1;">${escapeHtml(it.label)}</span>${badge}
+          </div>`;
+      }).join('');
+    }
+    statusEl.className = 'status-msg';
+    statusEl.textContent = '';
+  } catch (e) {
+    listEl.innerHTML = '';
+    statusEl.className = 'status-msg show error';
+    statusEl.textContent = `パネル2情報取得エラー: ${e.message}`;
+  }
+}
+
+async function addSelectedToPanel2() {
+  const checks = Array.from(document.querySelectorAll('.apps-panel2-check:checked'));
+  if (checks.length === 0) {
+    showStatus('パネル2に追加する項目を選択してください', 'error');
+    return;
+  }
+  const keys = checks.map(c => c.value);
+  const statusEl = document.getElementById('apps-panel2-status');
+  const btn = document.getElementById('btn-apps-panel2');
+  btn.disabled = true;
+  statusEl.className = 'status-msg show info';
+  statusEl.innerHTML = '<span class="spinner"></span> パネル2に追加中...';
+  try {
+    const resp = await fetch('/api/apps/panel2', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shortcuts: keys }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    btn.disabled = false;
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+    statusEl.textContent = data.message || '';
+    showStatus(data.message || 'パネル2に追加しました', data.success ? 'success' : 'error');
+    loadAppsPanel2();
   } catch (e) {
     btn.disabled = false;
     statusEl.className = 'status-msg show error';
