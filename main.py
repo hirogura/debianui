@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.21")
+app = FastAPI(title="debian-UI", version="v1.1.22")
 
 
 @app.middleware("http")
@@ -4097,6 +4097,8 @@ async def _install_single_app(key: str) -> dict:
     elif key == "ssh":
         if not await _step(_sudo("apt-get install -y openssh-server"), timeout=1800):
             return {"success": False, "output": "\n".join(logs)[-3000:]}
+        # セキュリティ設定で無効化 (マスク) されていた場合の復旧も兼ねる
+        await _step(_sudo("systemctl unmask ssh ssh.socket"), timeout=120)
         ok = await _step(_sudo("systemctl enable --now ssh"), timeout=120)
         return {"success": ok, "output": "\n".join(logs)[-3000:]}
     elif key == "spice_vdagent":
@@ -7134,6 +7136,10 @@ async def security_status():
 async def security_ssh_tailnet():
     """SSH (22) の UFW 許可を Tailnet 内限定に変更する。"""
     before = await _security_status()
+    if not before["ufw_ok"]:
+        return {"success": False,
+                "message": "UFW が導入されていないため実行できません。先に ufw をインストールしてください (sudo apt-get install -y ufw)。",
+                **before}
     if before["ssh"]["firewall"] == "tailnet":
         return {"success": True,
                 "message": "SSH は既に Tailnet 内限定です。", **before}
@@ -7173,10 +7179,13 @@ async def security_ssh_disable():
     """ssh.service と ssh.socket を停止・無効化し、UFW の SSH 許可も削除する。"""
     # ssh.socket (socket activation) を止めないと、
     # ssh.service が停止していても 22 番を待受し続ける。
+    # Debian は ssh.service 常駐が既定 (ssh.socket は無効) だが、
+    # socket activation が有効化されている環境でも待受が残らないよう両方止める。
+    # service もマスクしないと手動起動や依存関係で立ち上がる余地が残る。
     steps = [
         _sudo("systemctl stop ssh.socket ssh"),
         _sudo("systemctl disable ssh.socket ssh"),
-        _sudo("systemctl mask ssh.socket"),
+        _sudo("systemctl mask ssh.socket ssh"),
     ]
     for cmd in steps:
         r = await run_cmd(cmd, timeout=30)
@@ -7185,14 +7194,19 @@ async def security_ssh_disable():
             return {"success": False, "message": f"SSH の無効化に失敗しました: {err}",
                     **await _security_status()}
 
-    await run_cmd(_sudo("ufw delete allow 22"), timeout=30)
-    for network in (SSH_TAILNET_V4, SSH_TAILNET_V6):
-        await run_cmd(
-            _sudo(f"ufw delete allow from {network} to any port 22 proto tcp"),
-            timeout=30,
-        )
+    # Debian では UFW が入っていないことが多いため、無ければ許可削除をスキップする
+    ufw_note = "UFW 許可削除"
+    if (await _security_status())["ufw_ok"]:
+        await run_cmd(_sudo("ufw delete allow 22"), timeout=30)
+        for network in (SSH_TAILNET_V4, SSH_TAILNET_V6):
+            await run_cmd(
+                _sudo(f"ufw delete allow from {network} to any port 22 proto tcp"),
+                timeout=30,
+            )
+    else:
+        ufw_note = "UFW 未導入のため許可削除はスキップ"
     return {"success": True,
-            "message": "SSH を無効化しました (ssh.service / ssh.socket 停止・自動起動無効・UFW 許可削除)。",
+            "message": f"SSH を無効化しました (ssh.service / ssh.socket 停止・自動起動無効・マスク、{ufw_note})。",
             **await _security_status()}
 
 

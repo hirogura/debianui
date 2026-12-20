@@ -3793,7 +3793,7 @@ async function disableSsh() {
   return runSecurityAction(
     '/api/system/security/ssh-disable', { method: 'POST' },
     'security-ssh-disable-status', 'SSH を無効化しました。',
-    'SSH を完全に無効化しますか？\n\nssh.service と ssh.socket (Ubuntu の socket activation) を停止・自動起動無効化・マスクし、UFW の SSH 許可ルールも削除します。22 番ポートの待受も解除されます。元に戻すには ssh.socket のアンマスクと再有効化、UFW 許可が必要です。',
+    'SSH を完全に無効化しますか？\n\nssh.service と ssh.socket を停止・自動起動無効化・マスクし、UFW が導入されていれば SSH 許可ルールも削除します。22 番ポートの待受も解除されます。元に戻すには「アプリのインストール」の SSH を実行してください (アンマスクと再有効化を行います)。',
     'SSH を無効化中...'
   );
 }
@@ -3944,7 +3944,7 @@ function buildAppInstallScript(keys) {
     ],
     ssh: [
       "echo '==> SSH を設定します'",
-      "sudo apt-get install -y openssh-server && sudo systemctl enable --now ssh"
+      "sudo apt-get install -y openssh-server && sudo systemctl unmask ssh ssh.socket && sudo systemctl enable --now ssh"
     ],
     spice_vdagent: [
       "echo '==> spice-vdagent をインストールします'",
