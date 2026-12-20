@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.20")
+app = FastAPI(title="debian-UI", version="v1.1.21")
 
 
 @app.middleware("http")
@@ -4493,8 +4493,11 @@ async def apps_panel2_add(req: Request):
         raise HTTPException(status_code=400, detail="invalid shortcuts")
     username, home, _shell = get_primary_user()
 
+    # xfconf の書き込みは XML ファイルへ即時反映されないため、
+    # 複数件追加時は構成をメモリ上で引き継いで番号の再利用を防ぐ
+    cfg = _panel2_config(home)
+
     def _add_one(key: str) -> dict:
-        cfg = _panel2_config(home)
         if not cfg["plugin_ids"]:
             return {"success": False, "message": "パネル2が見つかりません (Xfceパネル設定を確認してください)"}
         src = _find_desktop_source(SHORTCUT_DEFS[key]["candidates"], home)
@@ -4538,6 +4541,8 @@ async def apps_panel2_add(req: Request):
         r = _run_as_user_session(username, argv)
         if r.returncode != 0:
             return {"success": False, "message": f"xfconf 登録に失敗しました: {(r.stderr or r.stdout).strip()}"}
+        cfg["plugin_ids"] = ids
+        cfg["plugins"][new_id] = {"type": "launcher", "items": [f"{key}.desktop"]}
         return {"success": True, "message": f"パネル2に追加しました (launcher-{new_id})"}
 
     results: dict = {}
