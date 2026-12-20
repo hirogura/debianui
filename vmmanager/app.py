@@ -836,7 +836,8 @@ def vm_detail(name):
         "spice_port": "-1",
         "spice_listen": "0.0.0.0",
         "sound_enabled": root.find(".//sound") is not None,
-        "channel_spice": root.find(".//channel[@type='spicevmc']") is not None,
+        "channel_spice": root.find(".//channel[@type='spicevmc']") is not None
+        or root.find(".//channel[@type='qemu-vdagent']") is not None,
         "usb_tablet": root.find(".//input[@type='tablet']") is not None,
         "usb_redirector_1": False,
         "usb_redirector_2": False,
@@ -1174,6 +1175,31 @@ def vm_edit(name):
         return jsonify({"error": str(e)}), 400
 
 
+def _vdagent_channel_lines(spice_enabled):
+    """vdagent チャネルの XML 行を返す。
+
+    SPICE グラフィックス有効時は spicevmc チャネルを使う。VNC のみの場合は
+    spicevmc ではクリップボードが流れないため、QEMU 自身が vdagent
+    プロトコルを処理する qemu-vdagent チャネル (clipboard 有効) を使う。
+    どちらもゲスト側で spice-vdagent が動いていることが前提。
+    """
+    if spice_enabled:
+        return [
+            "    <channel type='spicevmc'>",
+            "      <target type='virtio' name='com.redhat.spice.0'/>",
+            "    </channel>",
+        ]
+    return [
+        "    <channel type='qemu-vdagent'>",
+        "      <source>",
+        "        <clipboard copypaste='yes'/>",
+        "        <mouse mode='client'/>",
+        "      </source>",
+        "      <target type='virtio' name='com.redhat.spice.0'/>",
+        "    </channel>",
+    ]
+
+
 def _normalize_vnc_keymap(value):
     """VNC キーマップ名を安全な値に正規化する (既定: en-us)。
 
@@ -1502,9 +1528,7 @@ def _build_edit_xml(config):
         lines.append("    <sound model='ich9'/>")
 
     if channel_spice:
-        lines.append("    <channel type='spicevmc'>")
-        lines.append("      <target type='virtio' name='com.redhat.spice.0'/>")
-        lines.append("    </channel>")
+        lines.extend(_vdagent_channel_lines(spice_enabled))
 
     usb_tablet = config.get("usb_tablet", False)
     if usb_tablet:
@@ -2647,9 +2671,7 @@ def _build_vm_xml(config):
         lines.append("    <sound model='ich9'/>")
 
     if channel_spice:
-        lines.append("    <channel type='spicevmc'>")
-        lines.append("      <target type='virtio' name='com.redhat.spice.0'/>")
-        lines.append("    </channel>")
+        lines.extend(_vdagent_channel_lines(spice_enabled))
 
     usb_tablet = config.get("usb_tablet", False)
     if usb_tablet:

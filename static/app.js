@@ -3647,6 +3647,7 @@ const APPS_INSTALL_DEFS = [
   { key: 'libreoffice', label: 'LibreOffice', desc: 'libreoffice (メタ) + 日本語 pack / help / gtk3 / fonts-noto-cjk' },
   { key: 'vlc', label: 'VLC', desc: 'VLC メディアプレイヤー' },
   { key: 'ssh', label: 'SSH', desc: 'openssh-server を導入し sshd を有効化・起動' },
+  { key: 'spice_vdagent', label: 'spice-vdagent', desc: 'VMゲスト用エージェント (VNC/SPICEのクリップボード同期・解像度追従)' },
 ];
 
 async function loadAppsPage() {
@@ -3943,6 +3944,10 @@ function buildAppInstallScript(keys) {
     ssh: [
       "echo '==> SSH を設定します'",
       "sudo apt-get install -y openssh-server && sudo systemctl enable --now ssh"
+    ],
+    spice_vdagent: [
+      "echo '==> spice-vdagent をインストールします'",
+      "sudo apt-get install -y spice-vdagent && (sudo systemctl enable --now spice-vdagentd || true)"
     ],
     bing_wall: [
       "echo '==> Bing壁紙 (bing-wallpaper.sh + cron) をインストールします'",

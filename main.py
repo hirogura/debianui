@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v1.1.17")
+app = FastAPI(title="debian-UI", version="v1.1.18")
 
 
 @app.middleware("http")
@@ -3982,7 +3982,7 @@ async def timeshift_delete(req: Request):
 # ============================================================
 # cachy-UI / ubuntu-UI の実装を参考に debian-UI 用に作成。
 # パッケージ操作は Debian 向けの apt に置き換えている。
-APP_INSTALL_KEYS = ("chrome", "edge", "thunderbird", "libreoffice", "vlc", "ssh", "bing_wall")
+APP_INSTALL_KEYS = ("chrome", "edge", "thunderbird", "libreoffice", "vlc", "ssh", "spice_vdagent", "bing_wall")
 
 APP_LABELS: dict[str, str] = {
     "chrome": "Google Chrome",
@@ -3991,6 +3991,7 @@ APP_LABELS: dict[str, str] = {
     "libreoffice": "LibreOffice",
     "vlc": "VLC",
     "ssh": "SSH",
+    "spice_vdagent": "spice-vdagent",
     "bing_wall": "Bing壁紙",
 }
 
@@ -4041,6 +4042,8 @@ async def _check_app_status() -> dict:
         "installed": q_ssh["installed"] or svc_on,
         "detail": svc_state or q_ssh["detail"],
     }
+
+    status["spice_vdagent"] = await _dpkg_installed_status("spice-vdagent")
 
     # Debian には snap 版 BingWall が無いため、同梱 cron スクリプト方式で判定する
     bw_installed = os.path.isfile(BING_WP_SCRIPT) or os.path.isfile(BING_WP_CRON)
@@ -4096,6 +4099,13 @@ async def _install_single_app(key: str) -> dict:
             return {"success": False, "output": "\n".join(logs)[-3000:]}
         ok = await _step(_sudo("systemctl enable --now ssh"), timeout=120)
         return {"success": ok, "output": "\n".join(logs)[-3000:]}
+    elif key == "spice_vdagent":
+        if not await _step(_sudo("apt-get install -y spice-vdagent"), timeout=1800):
+            return {"success": False, "output": "\n".join(logs)[-3000:]}
+        # デーモン有効化はベストエフォート (ユーザーセッション側エージェントは
+        # /etc/xdg/autostart 経由でデスクトップログイン時に自動起動する)
+        await _step(_sudo("systemctl enable --now spice-vdagentd"), timeout=120)
+        return {"success": True, "output": "\n".join(logs)[-3000:]}
     elif key == "bing_wall":
         # Debian (snap なし) でも動くよう、同梱の bing-wallpaper.sh + cron で導入する
         if not await _step(_sudo(f"install -m 0755 {shlex.quote(BING_WP_REPO_SCRIPT)} {shlex.quote(BING_WP_SCRIPT)}"), timeout=120):

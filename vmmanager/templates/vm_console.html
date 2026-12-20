@@ -102,6 +102,13 @@ async function connect() {
             loading.style.display = 'none';
             setButtons(true);
         });
+        // ゲストでコピーされたテキストをホストのクリップボードへ入れる。
+        rfb.addEventListener('clipboard', (e) => {
+            const text = e.detail && e.detail.text;
+            if (text && navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).catch(() => {});
+            }
+        });
         rfb.addEventListener('disconnect', (e) => {
             const detail = e.detail || {};
             if (detail.clean) {
@@ -144,7 +151,12 @@ btnReconnect.addEventListener('click', () => {
 });
 btnCAD.addEventListener('click', () => { if (rfb) rfb.sendCtrlAltDel(); });
 btnPaste.addEventListener('click', async () => {
-    const text = prompt('貼り付けテキスト:');
+    // ホストのクリップボードを読んでゲストへ送る。読めない環境では手入力に落とす。
+    let text = '';
+    if (navigator.clipboard && window.isSecureContext) {
+        try { text = await navigator.clipboard.readText(); } catch (e) { /* fallthrough */ }
+    }
+    if (!text) text = prompt('貼り付けテキスト:');
     if (text && rfb) rfb.clipboardPasteFrom(text);
 });
 btnScreenOff.addEventListener('click', () => {
