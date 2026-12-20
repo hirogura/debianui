@@ -3722,7 +3722,7 @@ function renderSecuritySettings(data) {
   const fwLabels = { anywhere: 'Anywhere', tailnet: 'Tailnet内限定', none: '許可なし' };
   const fwLabel = data.ufw_ok === false ? '確認不可' : (fwLabels[fw] || '不明');
   const socketLabel = ssh.socket_active ? 'active' : 'inactive';
-  const fwState = data.ufw_active === true ? '有効' : '無効';
+  const fwState = data.ufw_ok === false ? '未導入' : (data.ufw_active === true ? '有効' : '無効');
   const sshDetail = `ssh: ${ssh.active ? 'active' : 'inactive'} / ssh.socket: ${socketLabel} / 自動起動: ${ssh.enabled ? 'enabled' : 'disabled'} / UFW: ${fwState} (${fwLabel})`;
 
   const tailnetBadge = document.getElementById('security-ssh-tailnet-badge');

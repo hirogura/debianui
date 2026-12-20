@@ -1,6 +1,11 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.22**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.8.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.8.0 の主な変更点
+
+- バージョン表記を他の UI バリアント (ubuntu-UI / cachy-UI / antix-UI の v.6.7.x) に揃え、v1.1.22 から v.6.8.0 へ移行しました。以後は v.6.8.x で更新します。
+- セキュリティ設定の状態表示で、UFW が導入されていない環境を「無効」ではなく「未導入」と表示するようになりました。「SSHをTailnet内限定に変更」の説明にも、Debian では ufw の導入が必要なことを明記しました。
 
 ## v1.1.22 の主な変更点
 

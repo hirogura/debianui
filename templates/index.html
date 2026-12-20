@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">debian-UI<span class="logo-version">v1.1.22</span></span>
+        <span class="logo-text">debian-UI<span class="logo-version">v.6.8.0</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -991,7 +991,7 @@
               <span style="font-weight:600;">SSHをTailnet内限定に変更</span>
               <span id="security-ssh-tailnet-badge"><span class="badge badge-other">確認中...</span></span>
             </div>
-            <div class="muted" style="font-size:0.78rem;">SSH (22) の UFW 許可を Tailscale のアドレス範囲 (100.64.0.0/10 / fd7a:115c:a1e0::/48) からのみに制限します。Tailscale 経由の SSH は維持されます。</div>
+            <div class="muted" style="font-size:0.78rem;">SSH (22) の UFW 許可を Tailscale のアドレス範囲 (100.64.0.0/10 / fd7a:115c:a1e0::/48) からのみに制限します。Tailscale 経由の SSH は維持されます。Debian では UFW が標準で入っていないため、この機能には ufw の導入が必要です。</div>
             <div class="muted" id="security-ssh-tailnet-detail" style="font-size:0.78rem;"></div>
           </div>
         </div>
