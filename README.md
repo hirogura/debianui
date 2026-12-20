@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v1.1.18**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v1.1.19**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v1.1.19 の主な変更点
+
+- 「Xfce デスクトップ環境 (最小構成)」導入時に、フォント描画を Ubuntu 並みに調整する fontconfig (`~/.config/fontconfig/fonts.conf`) を入れるようにしました。Debian 既定の hintslight だと字形がピクセル格子に寄せられて細く長体っぽく見えるため、Ubuntu と同じ hintnone + サブピクセル rgb にし、欧文は Noto Sans・日本語は Noto Sans CJK JP を優先します (欧文フォント `fonts-noto-core` も導入対象に追加)。既に `fonts.conf` がある環境では上書きしません。
 
 ## v1.1.18 の主な変更点
 
