@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.2**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.3**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.10.3 の主な変更点
+
+- VM Manager で UEFI VM を新規作成すると「Unable to find 'efi' firmware that is compatible with the current configuration」で失敗する問題を修正しました。スタンバイ用 `<pm>` の suspend-to-disk (S4) 有効化が原因で、Debian の OVMF 記述子に acpi-s4 が無いためファームウェア選択に失敗していました。S3 (suspend-to-mem) のみ有効にします。あわせて、Debian に無い virt-firmware のインストール警告を出さないようにし、マシンタイプの既定値を存在しない pc-q35-10.2 から q35 に直しました。
 
 ## v.6.10.2 の主な変更点
 

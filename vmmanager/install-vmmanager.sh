@@ -339,8 +339,12 @@ else
         git
     # Secure Boot 鍵登録用の virt-fw-vars (無ければ SB 要求 VM の作成時に明示エラー)。
     # ディストリビューションによりパッケージが無い場合があるため best-effort。
-    apt_install_with_retry -qq virt-firmware \
-        || echo "警告: virt-firmware をインストールできませんでした。Secure Boot の鍵登録には手動導入が必要です"
+    # Debian には virt-firmware パッケージが無く、鍵登録済みテンプレート
+    # (.ms.fd) で足りるため、候補がある場合のみ導入を試みる。
+    if apt-cache policy virt-firmware 2>/dev/null | grep -q '候補: [0-9]'; then
+        apt_install_with_retry -qq virt-firmware \
+            || echo "警告: virt-firmware をインストールできませんでした。Secure Boot の鍵登録には手動導入が必要です"
+    fi
 fi
 
 echo "[2/9] libvirtd サービスを有効化中..."

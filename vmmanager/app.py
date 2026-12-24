@@ -1190,15 +1190,18 @@ def vm_edit(name):
 
 
 def _pm_lines():
-    """ゲストのスタンバイ (ACPI S3/S4) を有効にする <pm> 要素の XML 行。
+    """ゲストのスタンバイ (ACPI S3) を有効にする <pm> 要素の XML 行。
 
     これが無いとゲストに S3 が提示されず、サスペンドしても QEMU は
     suspended 状態にならないため dompmwakeup で復帰できない。
+    suspend-to-disk (S4) は有効にしない。Debian の OVMF ファームウェア
+    記述子に acpi-s4 が無く、UEFI VM の define が
+    "Unable to find 'efi' firmware that is compatible ..." で失敗するため。
     """
     return [
         "  <pm>",
         "    <suspend-to-mem enabled='yes'/>",
-        "    <suspend-to-disk enabled='yes'/>",
+        "    <suspend-to-disk enabled='no'/>",
         "  </pm>",
     ]
 
@@ -1270,7 +1273,7 @@ def _build_edit_xml(config):
         return None
     memory_kb = memory_mb * 1024
     arch = config.get("arch", "x86_64")
-    machine = config.get("machine", "pc-q35-10.2")
+    machine = config.get("machine", "q35")
     uefi = config.get("uefi", False)
     if _want_secure_boot(config) and _secure_boot_machine_error(machine):
         return None
@@ -2417,7 +2420,7 @@ def _build_vm_xml(config):
     memory_kb = memory_mb * 1024
 
     arch = config.get("arch", "x86_64")
-    machine = config.get("machine", "pc-q35-10.2")
+    machine = config.get("machine", "q35")
 
     disk_size_gb = config.get("disk_size_gb", "")
     disk_pool = config.get("disk_pool", "default")
