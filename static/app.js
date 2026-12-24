@@ -2435,6 +2435,7 @@ function renderVncCard(data) {
           <button type="button" class="btn btn-sm ${vncSize === 'l' ? 'btn-primary' : 'btn-secondary'}" data-vnc-size="l" onclick="setVncSize('l')">大</button>
         </span>
         <button class="btn btn-secondary" id="btn-vnc-zenkaku" onclick="sendVncZenkakuHankaku()" disabled>半角/全角</button>
+        <button class="btn btn-secondary" id="btn-vnc-screenshot" onclick="saveVncScreenshot()" disabled title="VNC画面をPNG画像として保存します">スクリーンショット</button>
         <button class="btn btn-secondary" id="btn-vnc-fullscreen" onclick="toggleVncFullscreen()" disabled>全画面</button>
         <button class="btn btn-secondary" id="btn-vnc-disconnect" onclick="disconnectRemoteDesktopVnc()" disabled>切断</button>
         <button class="btn btn-primary" id="btn-vnc-connect" onclick="connectRemoteDesktopVnc()">VNCで接続</button>
@@ -2537,6 +2538,8 @@ async function connectRemoteDesktopVnc() {
     if (fullscreenBtn) fullscreenBtn.disabled = false;
     const zenkakuBtn = document.getElementById('btn-vnc-zenkaku');
     if (zenkakuBtn) zenkakuBtn.disabled = false;
+    const screenshotBtn = document.getElementById('btn-vnc-screenshot');
+    if (screenshotBtn) screenshotBtn.disabled = false;
     showRemoteDesktopStatus(data.message || 'VNCで接続しました', 'success');
     sessionEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (e) {
@@ -2558,6 +2561,8 @@ function disconnectRemoteDesktopVnc() {
   if (fullscreenBtn) fullscreenBtn.disabled = true;
   const zenkakuBtn = document.getElementById('btn-vnc-zenkaku');
   if (zenkakuBtn) zenkakuBtn.disabled = true;
+  const screenshotBtn = document.getElementById('btn-vnc-screenshot');
+  if (screenshotBtn) screenshotBtn.disabled = true;
   showRemoteDesktopStatus('VNCを切断しました（VNCサーバー自体は次回の接続を速くするため起動したままです）', 'info');
 }
 
@@ -2578,6 +2583,45 @@ function sendVncZenkakuHankaku() {
     { type: 'ubuntu-novnc-send-key', keysym: 0xff2a, code: '' },
     location.origin
   );
+}
+
+// iframe 内の noVNC 描画 canvas を PNG としてダウンロード保存する。
+// canvas の内部解像度はこのPCの実画面の解像度なので、表示倍率に依らない。
+function saveVncScreenshot() {
+  const frame = document.getElementById('vnc-frame');
+  const doc = frame ? frame.contentDocument : null;
+  const canvas = doc ? doc.querySelector('canvas') : null;
+  if (!canvas || !canvas.width || !canvas.height) {
+    showRemoteDesktopStatus('VNC画面がまだ表示されていないため、スクリーンショットを保存できません', 'error');
+    return;
+  }
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const filename = `screenshot-${stamp}.png`;
+  const save = (href) => {
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+  if (canvas.toBlob) {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        showRemoteDesktopStatus('スクリーンショットの作成に失敗しました', 'error');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      save(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, 'image/png');
+  } else {
+    save(canvas.toDataURL('image/png'));
+  }
+  // 保存後もそのまま入力を続けられるよう、フォーカスを VNC 画面へ戻す
+  if (frame.contentWindow) frame.contentWindow.focus();
 }
 
 // IronRDP の WASM は debian-UI と同一オリジンで配信する (公開ポート追加なし)。

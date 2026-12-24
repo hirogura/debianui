@@ -38,7 +38,7 @@
         <span style="flex:1;font-weight:500">VNC Console</span>
         <button type="button" id="vnc-btn-hankaku" class="btn btn-secondary btn-sm" title="半角/全角キーをVNCに送信します">半角/全角</button>
         <button type="button" id="vnc-btn-eisu" class="btn btn-secondary btn-sm" title="英数キー(ゲストの日本語入力を英字に切り替え)をVNCに送信します">英数</button>
-        <button type="button" id="vnc-btn-clipboard" class="btn btn-secondary btn-sm" title="クリップボードの内容をVNC先に送信します"><i class="fas fa-paste"></i> クリップボード</button>
+        <button type="button" id="vnc-btn-screenshot" class="btn btn-secondary btn-sm" title="VNC画面をPNG画像として保存します"><i class="fas fa-camera"></i> スクリーンショット</button>
         <button type="button" id="vnc-btn-cad" class="btn btn-secondary btn-sm" title="Ctrl+Alt+DeleteをVNCに送信します">Ctrl+Alt+Delete</button>
         <button type="button" id="vnc-btn-serv-ui" class="btn btn-info btn-sm" {% if vm.state != 'running' %}disabled title="VMが停止中のため無効"{% else %}title="serv/debian-UIを新しいタブで開きます"{% endif %}>serv/debian-UI</button>
         <button type="button" id="vnc-btn-terminal" class="btn btn-secondary btn-sm" title="VNCの右側にSSHターミナルを表示します">ターミナル: Off</button>
@@ -1877,7 +1877,7 @@ async function connectVnc() {
 function vncAttachSpecialKeyHandlers() {
     const btnHankaku = document.getElementById('vnc-btn-hankaku');
     const btnEisu = document.getElementById('vnc-btn-eisu');
-    const btnClipboard = document.getElementById('vnc-btn-clipboard');
+    const btnScreenshot = document.getElementById('vnc-btn-screenshot');
     const btnCad = document.getElementById('vnc-btn-cad');
     if (btnHankaku) {
         btnHankaku.onclick = () => {
@@ -1896,23 +1896,40 @@ function vncAttachSpecialKeyHandlers() {
             if (rfb) rfb.sendKey(0xff30, "CapsLock");
         };
     }
-    if (btnClipboard) {
-        btnClipboard.onclick = async () => {
-            if (!rfb) return;
-            let text = null;
-            try {
-                // HTTPS (Tailscale serve) 経由ならOSのクリップボードを直接読む
-                if (navigator.clipboard && navigator.clipboard.readText) {
-                    text = await navigator.clipboard.readText();
-                }
-            } catch (e) {
-                // 権限拒否・非対応ブラウザの場合はpromptにフォールバック
+    if (btnScreenshot) {
+        btnScreenshot.onclick = () => {
+            // noVNC の描画 canvas をそのまま PNG としてダウンロード保存する。
+            // canvas の内部解像度はゲスト画面の実解像度なので、表示倍率に依らない。
+            const canvas = vncContainer ? vncContainer.querySelector('canvas') : null;
+            if (!canvas || !canvas.width || !canvas.height) {
+                alert('VNC画面がまだ表示されていないため、スクリーンショットを保存できません');
+                return;
             }
-            if (text === null || text === undefined) {
-                text = prompt('貼り付けテキスト:');
-            }
-            if (text && typeof rfb.clipboardPasteFrom === 'function') {
-                rfb.clipboardPasteFrom(text);
+            const now = new Date();
+            const pad = (n) => String(n).padStart(2, '0');
+            const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+            const safeName = String(vmName).replace(/[\\/:*?"<>|]/g, '_');
+            const filename = `${safeName}-${stamp}.png`;
+            const save = (href) => {
+                const a = document.createElement('a');
+                a.href = href;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+            };
+            if (canvas.toBlob) {
+                canvas.toBlob((blob) => {
+                    if (!blob) {
+                        alert('スクリーンショットの作成に失敗しました');
+                        return;
+                    }
+                    const url = URL.createObjectURL(blob);
+                    save(url);
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }, 'image/png');
+            } else {
+                save(canvas.toDataURL('image/png'));
             }
         };
     }

@@ -1,6 +1,11 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.1**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.9.1 の主な変更点
+
+- cachy-UI のスクリーンショットボタンを移植しました。「リモート操作」タブの「VNCで接続」カードで「半角/全角」ボタンの右に「スクリーンショット」ボタンを追加し、押すと VNC 画面をこのPCの実画面の解像度のまま PNG 画像としてダウンロード保存します (ファイル名は `screenshot-YYYYMMDD-HHMMSS.png`、接続中のみ有効)。
+- VM Manager 詳細画面の VNC コンソールにある「クリップボード」ボタンを「スクリーンショット」ボタンに置き換えました。押すと VNC 画面をゲスト画面の実解像度のまま PNG 画像としてダウンロード保存します (ファイル名は `<VM名>-YYYYMMDD-HHMMSS.png`)。クリップボード送信は standalone コンソール画面 (`/vm/<name>/console`) 側に残しています。
 
 ## v.6.9.0 の主な変更点
 
