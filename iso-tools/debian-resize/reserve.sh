@@ -161,9 +161,6 @@ main() {
     ROOT_UUID=$(blkid -s UUID -o value "$ROOT_SRC" 2>/dev/null || lsblk -ndo UUID "$ROOT_SRC")
     [[ -n "$ROOT_UUID" ]] || die "ルートの UUID を取得できませんでした"
 
-    if grep -qsE '(^|\s)resume=' /proc/cmdline; then
-        die "カーネルコマンドラインに resume= があります。休止状態のイメージがある間は縮小できません"
-    fi
     [[ ! -f "$JOB_FILE" ]] || die "すでに予約があります ($JOB_FILE)。再起動するか --cancel してください"
     if grep -qE "^[^#]*[[:space:]]${ISO_MOUNT}[[:space:]]" /etc/fstab 2>/dev/null; then
         die "/etc/fstab に ${ISO_MOUNT} のエントリが既にあります"
@@ -260,6 +257,33 @@ main() {
     done
     if ((${#TRAILING_SWAP_NODES[@]} > 0)) && ((replace_swap_part == 0)); then
         die "縮小対象 ($PART_NAME) の後ろに swap パーティション ${TRAILING_SWAP_NODES[*]} があります。--replace-swap-partition を付けると、予約時にそれらを削除して再起動後に同じ容量の /swapfile を作成します"
+    fi
+
+    # カーネルコマンドラインの resume= (休止状態からの復帰先) の扱い。
+    # Debian インストーラーは swap パーティションを resume=UUID=... として
+    # GRUB_CMDLINE_LINUX_DEFAULT に書くため、--replace-swap-partition で
+    # その swap を削除する場合は resume= もあわせて外せば問題ない。
+    # 削除しないデバイスが resume 先の場合は、休止イメージから古い FS 状態へ
+    # 復帰して縮小結果を壊す恐れがあるため中止する。
+    local RESUME_SPEC="" RESUME_NODE="" RESUME_ON_DELETED_SWAP=0
+    RESUME_SPEC=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^resume=//p' | head -n 1)
+    if [[ -n "$RESUME_SPEC" ]]; then
+        case "$RESUME_SPEC" in
+            UUID=*) RESUME_NODE=$(blkid -U "${RESUME_SPEC#UUID=}" 2>/dev/null || true) ;;
+            LABEL=*) RESUME_NODE=$(blkid -L "${RESUME_SPEC#LABEL=}" 2>/dev/null || true) ;;
+            /dev/*) RESUME_NODE=$(readlink -f "$RESUME_SPEC" 2>/dev/null || echo "$RESUME_SPEC") ;;
+        esac
+        local _swap_node
+        for _swap_node in "${TRAILING_SWAP_NODES[@]:-}"; do
+            [[ -n "$_swap_node" && "$RESUME_NODE" == "$_swap_node" ]] && RESUME_ON_DELETED_SWAP=1
+        done
+        if ((RESUME_ON_DELETED_SWAP == 1 && replace_swap_part == 1)); then
+            : # 削除する swap が resume 先。予約時に GRUB の resume= を外す
+        elif ((RESUME_ON_DELETED_SWAP == 1)); then
+            die "カーネルコマンドラインの resume=$RESUME_SPEC は末尾の swap パーティション ($RESUME_NODE) を指しています。--replace-swap-partition を付けると、swap 削除とあわせて GRUB の resume= も外して予約できます"
+        else
+            die "カーネルコマンドラインに resume=$RESUME_SPEC があります。削除対象ではないデバイスが休止状態の復帰先のため、このままでは縮小できません。休止状態を使わない場合は /etc/default/grub の GRUB_CMDLINE_LINUX_DEFAULT から resume=... を外して update-grub し、再起動してから再実行してください"
+        fi
     fi
     # /swapfile 方式に置き換える容量 (MiB 単位に切り捨て)
     local SWAPFILE_BYTES=0
@@ -384,6 +408,10 @@ main() {
     if ((SWAPFILE_BYTES > 0)); then
         echo "swap の置き換え   : swap パーティション ${TRAILING_SWAP_NODES[*]} を予約確定時に削除し、"
         echo "                    再起動後に同じ容量 $(human $SWAPFILE_BYTES) の /swapfile を作成して fstab に登録します"
+        if ((RESUME_ON_DELETED_SWAP == 1)); then
+            echo "                    あわせて GRUB の resume=$RESUME_SPEC を外し (update-grub)、"
+            echo "                    initramfs の resume 設定も無効化します (休止状態は使えなくなります)"
+        fi
     fi
     [[ -n "$SWAP_SRC" ]] && echo "swap ファイル       : $SWAP_SRC はそのまま残します (縮小の妨げになる場合は起動時に中止)"
     echo "=================================================="
@@ -452,6 +480,32 @@ main() {
             # 旧方式で残った .bak.* があれば取り除く (initramfs への混入防止)
             rm -f "${dst}".bak.*
         done
+    fi
+
+    # swap パーティションを削除する場合、initramfs 再構築の前に resume 設定を
+    # 無効化する。再構築後に書くと、今回の initramfs に旧 UUID が残って
+    # local-premount/resume がデバイスを探し約30秒起動が遅れる。
+    if ((SWAPFILE_BYTES > 0)); then
+        mkdir -p /etc/initramfs-tools/conf.d
+        printf 'RESUME=none\n' > /etc/initramfs-tools/conf.d/resume
+        if ((RESUME_ON_DELETED_SWAP == 1)); then
+            echo ">>> GRUB の resume=$RESUME_SPEC を外します (削除する swap が復帰先のため)..."
+            local grub_file
+            for grub_file in /etc/default/grub /etc/default/grub.d/*.cfg; do
+                [[ -f "$grub_file" ]] || continue
+                grep -qs 'resume=' "$grub_file" || continue
+                cp -a "$grub_file" "/root/debian-isopart/$(basename "$grub_file").bak.$STAMP"
+                sed -i -E "s/([=\"'])resume=[^[:space:]\"']*[[:space:]]*/\1/; s/[[:space:]]resume=[^[:space:]\"']*//g" "$grub_file"
+                echo "  $grub_file から resume= を除去しました (バックアップ: /root/debian-isopart/$(basename "$grub_file").bak.$STAMP)"
+            done
+            if command -v update-grub >/dev/null 2>&1; then
+                update-grub || die "update-grub に失敗しました (GRUB 設定を確認してください)"
+            elif command -v grub-mkconfig >/dev/null 2>&1; then
+                grub-mkconfig -o /boot/grub/grub.cfg || die "grub-mkconfig に失敗しました (GRUB 設定を確認してください)"
+            else
+                echo "警告: update-grub / grub-mkconfig が見つかりません。手動で GRUB 設定を再生成してください"
+            fi
+        fi
     fi
 
     echo ">>> initramfs を再構築中 (全カーネル分)..."
@@ -568,11 +622,8 @@ EOU
         systemctl enable debian-isopart-swapfile.service >/dev/null 2>&1 \
             || die "swapfile 作成サービスの有効化に失敗しました"
         echo "  再起動後に /swapfile ($(human $SWAPFILE_BYTES)) を作成します (debian-isopart-swapfile.service)"
-        # swap パーティションを削除したため initramfs の resume 設定を無効化する。
-        # 旧 UUID が残っていると local-premount/resume が「Waiting for suspend/resume
-        # device」でデバイスを探し、約30秒起動が遅れる (カーソル点滅の原因)。
-        mkdir -p /etc/initramfs-tools/conf.d
-        printf 'RESUME=none\n' > /etc/initramfs-tools/conf.d/resume
+        # initramfs の resume 設定 (RESUME=none) と GRUB の resume= 除去は、
+        # initramfs 再構築の前に実施済み。
     fi
 
     # ---------- job を記録 (最後に書く: ここから先は次回起動で自動実行) ----------

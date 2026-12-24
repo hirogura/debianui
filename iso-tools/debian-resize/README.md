@@ -93,10 +93,16 @@ swapファイル (例: `/swapfile`) がある場合は原則そのまま。
 再起動後に `debian-isopart-swapfile.service` が同じ容量の `/swapfile` を作成して
 fstab に登録します (縮小後のルートに swap ファイル分の空きが必要です)。
 なお休止状態 (スワップへの suspend) はこの方式では使えません。
-この場合、initramfs の resume 設定 (`/etc/initramfs-tools/conf.d/resume`) を
-`RESUME=none` に上書きして (swap パーティション削除時に `reserve.sh` が自動で
-書き込みます) 旧 UUID が残っていると local-premount が約30秒待って起動を
-遅らせる (カーソル点滅の原因) ため、必ず上書きしてください。
+Debian インストーラーが書く GRUB の `resume=UUID=...` (削除する swap
+パーティションが復帰先) は、`reserve.sh` が予約時に `/etc/default/grub` 等から
+除去して `update-grub` まで行います (バックアップは `/root/debian-isopart/` に
+保存)。あわせて initramfs の resume 設定 (`/etc/initramfs-tools/conf.d/resume`) も
+initramfs 再構築の前に `RESUME=none` へ上書きします。旧 UUID が残っていると
+local-premount が約30秒待って起動を遅らせる (カーソル点滅の原因) ためです。
+削除対象ではないデバイスが `resume=` の復帰先になっている場合は、休止イメージ
+から古い FS 状態へ復帰して縮小結果を壊す恐れがあるため、`reserve.sh` は
+安全に停止します。その場合は GRUB から `resume=...` を外して再起動してから
+再実行してください。
 
 ### 3. 再起動する
 

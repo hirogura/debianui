@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.2**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.3**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.9.3 の主な変更点
+
+- ISO パーティション作成予約 (`reserve.sh --replace-swap-partition`) が、Debian インストーラーの書いた GRUB の `resume=UUID=...` (削除する swap パーティションが休止状態の復帰先) があるだけでエラー停止する問題を修正しました。削除する swap が復帰先の場合は、予約時に `/etc/default/grub` 等から `resume=` を除去して `update-grub` し、initramfs の resume 設定も再構築前に無効化します。削除対象ではないデバイスが復帰先の場合は、従来どおり安全に停止して対処方法を表示します。
 
 ## v.6.9.2 の主な変更点
 
