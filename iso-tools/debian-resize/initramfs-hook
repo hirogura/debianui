@@ -54,7 +54,13 @@ if [ -x /usr/sbin/lvm ]; then
 		ln -sf lvm "${DESTDIR}/usr/sbin/${_lvcent}" 2>/dev/null || true
 	done
 fi
+# mkswap も BusyBox アプレットが先に作られている場合があり、BusyBox 版は
+# -U (UUID 指定) を持たない。取り除いて本物を入れ、別名でも使えるようにする。
+rm -f "${DESTDIR}/usr/sbin/mkswap" "${DESTDIR}/sbin/mkswap" "${DESTDIR}/usr/bin/mkswap" "${DESTDIR}/bin/mkswap"
 copy_exec /sbin/mkswap
+if [ -f "${DESTDIR}/usr/sbin/mkswap" ]; then
+	cp -p "${DESTDIR}/usr/sbin/mkswap" "${DESTDIR}/usr/sbin/debian-mkswap" 2>/dev/null || true
+fi
 copy_exec /sbin/e2fsck
 copy_exec /sbin/blkid
 copy_exec /sbin/partprobe

@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.6**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.7**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.9.7 の主な変更点
+
+- ISO パーティション作成予約で、initramfs 内の BusyBox 版 mkswap (-U 非対応) が使われて swap 初期化に失敗する問題を修正しました。本物の mkswap を `debian-mkswap` として同梱し、premount 側で優先して使います (--keep-swap-partition / --recreate-swap-partition 両方に影響)。
 
 ## v.6.9.6 の主な変更点
 

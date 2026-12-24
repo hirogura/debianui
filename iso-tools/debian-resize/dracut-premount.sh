@@ -284,6 +284,10 @@ is_num "${CUR_START}" && is_num "${CUR_SECTORS}" || fail_before_change "現在�
 [ "${CUR_START}" = "${ROOT_START}" ] || fail_before_change "ルート開始位置が想定と違います ${CUR_START} != ${ROOT_START}"
 
 logmsg "job を検出しました (attempt ${ATTEMPTS}): root ${ROOT_NEW_BLOCKS} blocks / iso start=${ISO_START} sectors=${ISO_SECTORS}"
+# BusyBox 版 mkswap は -U を持たないため、本物 (debian-mkswap / /usr/sbin/mkswap) を優先する
+if [ -x /usr/sbin/debian-mkswap ]; then MKSWAP=/usr/sbin/debian-mkswap
+elif [ -x /usr/sbin/mkswap ]; then MKSWAP=/usr/sbin/mkswap
+else MKSWAP=mkswap; fi
 unmount_job
 
 RESIZE2FS=$(command -v resize2fs 2>/dev/null || echo /usr/sbin/resize2fs)
@@ -295,14 +299,14 @@ SFDISK=${SFDISK:-$(command -v sfdisk 2>/dev/null || echo /sbin/sfdisk)}
 # (resume スクリプトはこの後に実行され、イメージが無いので通常起動になる)。
 if [ "${KEEP_SWAP_PART:-0}" = "1" ] && [ -n "${RESUME_SWAP_NODE:-}" ] && [ -b "${RESUME_SWAP_NODE}" ]; then
 	if [ "$(blkid -s TYPE -o value "${RESUME_SWAP_NODE}" 2>/dev/null)" = "swap" ]; then
-		command -v mkswap >/dev/null 2>&1 || fail_before_change "initramfs に mkswap がありません (休止イメージを無効化できません)"
+		[ -x "${MKSWAP}" ] || command -v mkswap >/dev/null 2>&1 || fail_before_change "initramfs に mkswap がありません (休止イメージを無効化できません)"
 		logmsg "休止イメージを無効化します (${RESUME_SWAP_NODE} を同じ UUID で初期化)..."
 		if [ -n "${RESUME_SWAP_UUID:-}" ] && [ -n "${RESUME_SWAP_LABEL:-}" ]; then
-			mkswap -U "${RESUME_SWAP_UUID}" -L "${RESUME_SWAP_LABEL}" "${RESUME_SWAP_NODE}" >>"${LOG}" 2>&1 || fail_before_change "mkswap ${RESUME_SWAP_NODE} に失敗しました"
+			"${MKSWAP}" -U "${RESUME_SWAP_UUID}" -L "${RESUME_SWAP_LABEL}" "${RESUME_SWAP_NODE}" >>"${LOG}" 2>&1 || fail_before_change "mkswap ${RESUME_SWAP_NODE} に失敗しました"
 		elif [ -n "${RESUME_SWAP_UUID:-}" ]; then
-			mkswap -U "${RESUME_SWAP_UUID}" "${RESUME_SWAP_NODE}" >>"${LOG}" 2>&1 || fail_before_change "mkswap ${RESUME_SWAP_NODE} に失敗しました"
+			"${MKSWAP}" -U "${RESUME_SWAP_UUID}" "${RESUME_SWAP_NODE}" >>"${LOG}" 2>&1 || fail_before_change "mkswap ${RESUME_SWAP_NODE} に失敗しました"
 		else
-			mkswap "${RESUME_SWAP_NODE}" >>"${LOG}" 2>&1 || fail_before_change "mkswap ${RESUME_SWAP_NODE} に失敗しました"
+			"${MKSWAP}" "${RESUME_SWAP_NODE}" >>"${LOG}" 2>&1 || fail_before_change "mkswap ${RESUME_SWAP_NODE} に失敗しました"
 		fi
 	fi
 fi
@@ -497,13 +501,13 @@ if [ "${SWAP_SECTORS}" -gt 0 ]; then
 		command -v mkswap >/dev/null 2>&1 || fail_resume "initramfs に mkswap がありません"
 		logmsg "swap パーティションを mkswap 中 (UUID=${SWAP_UUID:-新規})..."
 		if [ -n "${SWAP_UUID:-}" ] && [ -n "${SWAP_LABEL:-}" ]; then
-			mkswap -U "${SWAP_UUID}" -L "${SWAP_LABEL}" "${SWAP_NODE}" >>"${LOG}" 2>&1 || \
+			"${MKSWAP}" -U "${SWAP_UUID}" -L "${SWAP_LABEL}" "${SWAP_NODE}" >>"${LOG}" 2>&1 || \
 				fail_resume "mkswap が失敗しました"
 		elif [ -n "${SWAP_UUID:-}" ]; then
-			mkswap -U "${SWAP_UUID}" "${SWAP_NODE}" >>"${LOG}" 2>&1 || \
+			"${MKSWAP}" -U "${SWAP_UUID}" "${SWAP_NODE}" >>"${LOG}" 2>&1 || \
 				fail_resume "mkswap が失敗しました"
 		else
-			mkswap "${SWAP_NODE}" >>"${LOG}" 2>&1 || fail_resume "mkswap が失敗しました"
+			"${MKSWAP}" "${SWAP_NODE}" >>"${LOG}" 2>&1 || fail_resume "mkswap が失敗しました"
 		fi
 		SWAP_UUID=$(blkid -s UUID -o value "${SWAP_NODE}" 2>/dev/null)
 	fi
