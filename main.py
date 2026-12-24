@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.6.10.1")
+app = FastAPI(title="debian-UI", version="v.6.10.2")
 
 
 class CrossSiteGuardMiddleware:
@@ -86,6 +86,24 @@ class CrossSiteGuardMiddleware:
 
 
 app.add_middleware(CrossSiteGuardMiddleware)
+
+
+def _proxy_headers(request) -> dict:
+    """同梱アプリ中継用のヘッダを作る。
+
+    Origin/Sec-Fetch-Site は中継先へ渡さない。debian-UI の
+    CrossSiteGuardMiddleware が同一オリジンであることを確認済みであり、
+    そのまま渡すと中継先 (127.0.0.1 の別ポート) が Host との不一致で
+    クロスサイトと誤判定してしまうため。
+    """
+    headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k.lower() not in ("host", "content-length", "connection",
+                             "accept-encoding", "origin", "sec-fetch-site")
+    }
+    headers["Accept-Encoding"] = "identity"
+    return headers
 
 
 @app.middleware("http")
@@ -169,12 +187,7 @@ async def selfex_proxy(request: Request, asset_path: str):
     if request.url.query:
         target += "?" + request.url.query
     body = await request.body()
-    headers = {
-        k: v
-        for k, v in request.headers.items()
-        if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
-    }
-    headers["Accept-Encoding"] = "identity"
+    headers = _proxy_headers(request)
     upstream = urllib.request.Request(
         target, data=body if body else None, headers=headers, method=request.method
     )
@@ -2315,12 +2328,7 @@ async def selfcode_proxy(request: Request, asset_path: str):
     if request.url.query:
         target += "?" + request.url.query
     body = await request.body()
-    headers = {
-        k: v
-        for k, v in request.headers.items()
-        if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
-    }
-    headers["Accept-Encoding"] = "identity"
+    headers = _proxy_headers(request)
     upstream = urllib.request.Request(
         target, data=body if body else None, headers=headers, method=request.method
     )
@@ -2448,12 +2456,7 @@ async def easylxd_proxy(request: Request, asset_path: str):
     if request.url.query:
         target += "?" + request.url.query
     body = await request.body()
-    headers = {
-        k: v
-        for k, v in request.headers.items()
-        if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
-    }
-    headers["Accept-Encoding"] = "identity"
+    headers = _proxy_headers(request)
     upstream = urllib.request.Request(
         target, data=body if body else None, headers=headers, method=request.method
     )
@@ -2610,12 +2613,7 @@ async def vmmanager_proxy(request: Request, asset_path: str):
     if request.url.query:
         target += "?" + request.url.query
     body = await request.body()
-    headers = {
-        k: v
-        for k, v in request.headers.items()
-        if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
-    }
-    headers["Accept-Encoding"] = "identity"
+    headers = _proxy_headers(request)
     upstream = urllib.request.Request(
         target, data=body if body else None, headers=headers, method=request.method
     )
@@ -2765,12 +2763,7 @@ async def diskmanager_proxy(request: Request, asset_path: str):
     if request.url.query:
         target += "?" + request.url.query
     body = await request.body()
-    headers = {
-        k: v
-        for k, v in request.headers.items()
-        if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
-    }
-    headers["Accept-Encoding"] = "identity"
+    headers = _proxy_headers(request)
     upstream = urllib.request.Request(
         target, data=body if body else None, headers=headers, method=request.method
     )

@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.1**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.2**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.10.2 の主な変更点
+
+- 同梱アプリ (EasyLXD・Disk Manager など) の変更系操作が「クロスサイトからの操作は許可されていません」で拒否される問題を修正しました。中継時に Origin ヘッダをそのまま渡していたため、中継先が Host との不一致で誤判定していました。同一オリジン確認は debian-UI 側で済んでいるため、中継では Origin / Sec-Fetch-Site を渡さないようにしました。
 
 ## v.6.10.1 の主な変更点
 
