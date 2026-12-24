@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.9**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.10.0 の主な変更点
+
+- debian-UI 無しで使える単体スクリプト `iso-tools/clonezilla-auto/clonezilla-auto.sh` を追加しました。`install-shortcuts` でデスクトップに「Clonezilla バックアップ」「Clonezilla リストア」のショートカットを作成し、ダブルクリックで確認 → GRUB 予約 → 再起動 → 無人処理まで進みます。
 
 ## v.6.9.9 の主な変更点
 
