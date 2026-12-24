@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.4**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.5**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.9.5 の主な変更点
+
+- 「Debian ISOダウンロード」のファイル検索で、live イメージ (`debian-live-*-amd64-xfce.iso` 等) も検出するようにしました。cdimage.debian.org の `current-live` / `<バージョン>-live` の iso-hybrid ディレクトリも検索対象に加えています。
 
 ## v.6.9.4 の主な変更点
 

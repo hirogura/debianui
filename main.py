@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.6.9.4")
+app = FastAPI(title="debian-UI", version="v.6.9.5")
 
 
 class CrossSiteGuardMiddleware:
@@ -8812,6 +8812,7 @@ async def _iso_download_worker(proc: asyncio.subprocess.Process, part: str, dest
 
 _DEBIAN_ISO_BASE = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd"
 _DEBIAN_ISO_DVD_BASE = "https://cdimage.debian.org/debian-cd/current/amd64/iso-dvd"
+_DEBIAN_ISO_LIVE_BASE = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid"
 
 
 async def _fetch_dir_listing(base: str) -> str:
@@ -8849,14 +8850,15 @@ async def debian_versions():
 @app.get("/api/grub/debian-files")
 @app.get("/api/grub/ubuntu-files")  # 旧キャッシュ向け互換エイリアス
 async def debian_files(version: str):
-    """List ISO files (netinst / DVD) for a given Debian release version."""
+    """List ISO files (netinst / DVD / live) for a given Debian release version."""
     if version != "current" and not re.match(r"^\d+(?:\.\d+)+$", version):
         raise HTTPException(status_code=400, detail="不正なバージョン指定です")
     if version == "current":
-        bases = [_DEBIAN_ISO_BASE, _DEBIAN_ISO_DVD_BASE]
+        bases = [_DEBIAN_ISO_BASE, _DEBIAN_ISO_DVD_BASE, _DEBIAN_ISO_LIVE_BASE]
     else:
         bases = [f"https://cdimage.debian.org/debian-cd/{version}/amd64/iso-cd",
-                 f"https://cdimage.debian.org/debian-cd/{version}/amd64/iso-dvd"]
+                 f"https://cdimage.debian.org/debian-cd/{version}/amd64/iso-dvd",
+                 f"https://cdimage.debian.org/debian-cd/{version}-live/amd64/iso-hybrid"]
     files = []
     seen = set()
     last_err = None
