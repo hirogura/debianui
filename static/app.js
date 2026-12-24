@@ -1415,17 +1415,20 @@ function sendIsoToolCommand(kind) {
   const dropSwapEl = document.getElementById('iso-drop-swapfile');
   const dropSwap = (kind === 'reserve' || kind === 'reserve-dry') && dropSwapEl && dropSwapEl.checked
     ? ' --drop-swapfile' : '';
+  const keepSwapPartEl = document.getElementById('iso-keep-swap-partition');
   const replaceSwapPartEl = document.getElementById('iso-replace-swap-partition');
   const recreateSwapPartEl = document.getElementById('iso-recreate-swap-partition');
-  const recreateSwapPart = (kind === 'reserve' || kind === 'reserve-dry') && recreateSwapPartEl && recreateSwapPartEl.checked
+  const keepSwapPart = (kind === 'reserve' || kind === 'reserve-dry') && keepSwapPartEl && keepSwapPartEl.checked
+    ? ' --keep-swap-partition' : '';
+  const recreateSwapPart = !keepSwapPart && (kind === 'reserve' || kind === 'reserve-dry') && recreateSwapPartEl && recreateSwapPartEl.checked
     ? ' --recreate-swap-partition' : '';
-  const replaceSwapPart = !recreateSwapPart && (kind === 'reserve' || kind === 'reserve-dry') && replaceSwapPartEl && replaceSwapPartEl.checked
+  const replaceSwapPart = !keepSwapPart && !recreateSwapPart && (kind === 'reserve' || kind === 'reserve-dry') && replaceSwapPartEl && replaceSwapPartEl.checked
     ? ' --replace-swap-partition' : '';
   let cmd = null;
   if (kind === 'reserve-dry') {
     const size = askSize();
     if (!size) return;
-    cmd = `sudo bash "${base}/debian-resize/reserve.sh" --dry-run${dropSwap}${replaceSwapPart}${recreateSwapPart} ${size}`;
+    cmd = `sudo bash "${base}/debian-resize/reserve.sh" --dry-run${dropSwap}${keepSwapPart}${replaceSwapPart}${recreateSwapPart} ${size}`;
   } else if (kind === 'reserve') {
     const size = askSize();
     if (!size) return;
@@ -1434,9 +1437,11 @@ function sendIsoToolCommand(kind) {
       + (replaceSwapPart
         ? '\n・末尾のswapパーティションも削除します (再起動後に同じ容量の /swapfile が作成されます)' : '')
       + (recreateSwapPart
-        ? '\n・末尾のswapパーティションを削除し、ISOパーティションの後ろに同じ容量・同じUUIDで作り直します' : '');
+        ? '\n・末尾のswapパーティションを削除し、ISOパーティションの後ろに同じ容量・同じUUIDで作り直します' : '')
+      + (keepSwapPart
+        ? '\n・末尾のswapパーティションは残したまま、ルートとswapの間にISOパーティションを作ります (再起動完了まで休止状態は使わないでください)' : '');
     if (!confirm(`ISO パーティション (${size}) の作成を予約しますか？\n\n・事前に「計画を確認」(--dry-run) とディスクのバックアップを推奨します\n・予約後、再起動時に initramfs がルート(ext4)を縮小して /iso パーティションを作成します\n・途中で電源を切らないでください${swapNote}\n\nターミナルで内容を確認し、プロンプトに yes と入力してください`)) return;
-    cmd = `sudo bash "${base}/debian-resize/reserve.sh"${dropSwap}${replaceSwapPart}${recreateSwapPart} ${size}`;
+    cmd = `sudo bash "${base}/debian-resize/reserve.sh"${dropSwap}${keepSwapPart}${replaceSwapPart}${recreateSwapPart} ${size}`;
   } else if (kind === 'cancel') {
     if (!confirm('ISO パーティション作成の予約を取り消しますか？\n\n再起動前にのみ有効です (縮小はまだ実行されていません)。')) return;
     cmd = `sudo bash "${base}/debian-resize/reserve.sh" --cancel`;

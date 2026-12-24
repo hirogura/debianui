@@ -31,8 +31,10 @@ initramfs が行うため、再起動の実行タイミングはユーザー自�
   (`reserve.sh` が生成方式を自動判定します。Debian 13 の既定である initramfs-tools に加え、dracut 環境にも対応)
 - ルートファイルシステムが **ext4**
 - ディスクが **GPT** で、ルートパーティションが**ディスク最後尾のパーティション**
-  (ルートの後ろが swap パーティションのみの場合は `--replace-swap-partition` を付けてください。
-   予約時に swap パーティションを削除し、再起動後に同じ容量の `/swapfile` を作成します)
+  (ルートの後ろが swap パーティションのみの場合は、swap の扱いをオプションで選んでください。
+   `--keep-swap-partition`: swap を残したままルートと swap の間に ISO を作る。
+   `--recreate-swap-partition`: swap を削除し ISO の後ろに作り直す。
+   `--replace-swap-partition`: swap を削除し再起動後に同じ容量の `/swapfile` を作成する)
 - LUKS / Btrfs / XFS ルートではない
 - LVM の場合: VG の PV が1つで、その PV が GPT パーティションであること。
   スナップショット / シンプールのある VG は対象外。他の LV がある場合は、
@@ -88,6 +90,16 @@ swapファイル (例: `/swapfile`) がある場合は原則そのまま。
 大きく縮めたい場合のみ `--drop-swapfile` を付けてください (fstabを修正します)。
 
 ルートの後ろに swap パーティションがある場合は、そのままでは予約できません。
+Debian 既定インストールの「ルート + 末尾 swap」構成では
+`--keep-swap-partition` がおすすめです。swap パーティションは位置・容量・UUID・
+fstab・GRUB の `resume=` すべてそのまま残し、ルートを縮小して空いた場所
+(ルートと swap の間) に ext4 の ISO パーティションを作成して `/iso` に
+マウントします。ISO パーティション番号は空き番号 (例: swap が 3 番なら 4 番)
+になります。休止イメージから古い FS 状態へ復帰しないよう、resume 先 swap は
+予約時と再起動時 (initramfs) に同じ UUID で初期化されます。そのため予約後は
+再起動完了まで休止状態を使わないでください (使った場合、そのセッションは
+破棄されて通常起動になります)。休止状態自体は完了後もそのまま使えます。
+
 `--replace-swap-partition` を付けると、initramfs 検証後に swap パーティションを
 削除 (swapoff し、fstab の該当行も除去。バックアップは予約手順で取得済み) し、
 再起動後に `debian-isopart-swapfile.service` が同じ容量の `/swapfile` を作成して

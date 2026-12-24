@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.6.9.5")
+app = FastAPI(title="debian-UI", version="v.6.9.6")
 
 
 class CrossSiteGuardMiddleware:

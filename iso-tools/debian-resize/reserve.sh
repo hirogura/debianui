@@ -18,6 +18,10 @@
 #   sudo ./reserve.sh 10G --recreate-swap-partition
 #        # swap パーティションを削除し、ISO パーティションの後ろに同じ容量・
 #        # 同じ UUID で swap パーティションを作り直す (ルート容量が増えない)
+#   sudo ./reserve.sh 10G --keep-swap-partition
+#        # ルートの後ろの swap パーティションはそのまま残し、ルートを縮小して
+#        # 空いた場所 (ルートと swap の間) に ISO パーティションを作る
+#        # (Debian 既定インストールの「ルート + 末尾 swap」構成向け)
 #   sudo ./reserve.sh --dry-run 10G  # 計画だけ表示 (何もしない)
 #   sudo ./reserve.sh --cancel       # 予約を取り消す (縮小前のみ)
 #
@@ -68,6 +72,12 @@ usage() {
                        ISO パーティションの後ろに同じ容量・同じ UUID で
                        swap パーティションを作り直す (/swapfile 方式と違い
                        ルート容量・バックアップ容量が増えない。休止状態も維持)
+    --keep-swap-partition
+                       ルート (PV) の後ろにある swap パーティションを残したまま、
+                       ルートを縮小して空いた場所 (ルートと swap の間) に
+                       ISO パーティションを作る。swap の位置・容量・UUID・
+                       fstab・GRUB の resume= はすべてそのまま
+                       (Debian 既定の「ルート + 末尾 swap」構成向け)
     --cancel           予約 (job) を削除。縮小が始まる前にのみ有効
     --yes              最終確認プロンプトを省略 (スクリプト実行用)
     -h, --help         この表示
@@ -97,7 +107,7 @@ parse_size() {
 }
 
 main() {
-    local size_arg="" dry_run=0 drop_swap=0 replace_swap_part=0 recreate_swap_part=0 cancel=0 yes_flag=0
+    local size_arg="" dry_run=0 drop_swap=0 replace_swap_part=0 recreate_swap_part=0 keep_swap_part=0 cancel=0 yes_flag=0
     while (($#)); do
         case "$1" in
             -h|--help) usage; exit 0 ;;
@@ -105,6 +115,7 @@ main() {
             --drop-swapfile) drop_swap=1 ;;
             --replace-swap-partition) replace_swap_part=1 ;;
             --recreate-swap-partition) recreate_swap_part=1; replace_swap_part=1 ;;
+            --keep-swap-partition) keep_swap_part=1 ;;
             --cancel) cancel=1 ;;
             --yes) yes_flag=1 ;;
             -*) die "不明なオプション: $1" ;;
@@ -114,6 +125,9 @@ main() {
     done
 
     ((EUID == 0)) || die "root で実行してください (sudo ./reserve.sh ...)"
+    if ((keep_swap_part == 1 && replace_swap_part == 1)); then
+        die "--keep-swap-partition は --replace-swap-partition / --recreate-swap-partition と併用できません"
+    fi
 
     if ((cancel)); then
         [[ -f "$JOB_FILE" ]] || die "予約はありません: $JOB_FILE"
@@ -243,8 +257,9 @@ main() {
     BLOCK_SIZE=$(stat -f -c %S /)
 
     # ルートがディスク最後のパーティションであること (開始順ではなく終端順)
-    # 例外: 後ろにあるのが swap パーティションのみで --replace-swap-partition 指定時だけ、
-    # 予約の確定時にそれらを削除し、再起動後に swap ファイルへ置き換える (後述)。
+    # 例外: 後ろにあるのが swap パーティションのみの場合。
+    #   --replace-swap-partition / --recreate-swap-partition: 予約の確定時に削除する
+    #   --keep-swap-partition: そのまま残し、ルート縮小で空いた場所に ISO を作る
     local ROOT_END=$((ROOT_START + ROOT_SECTORS - 1)) pdir pname pend pfstype
     local -a TRAILING_SWAP_NODES=() TRAILING_SWAP_NUMS=()
     local TRAILING_SWAP_BYTES=0 pnum TRAILING_SWAP_UUID="" TRAILING_SWAP_LABEL=""
@@ -268,8 +283,11 @@ main() {
             die "縮小対象 ($PART_NAME) の後ろにパーティション $pname (FSTYPE=${pfstype:-不明}) があります。後半に ISO を作れません"
         fi
     done
-    if ((${#TRAILING_SWAP_NODES[@]} > 0)) && ((replace_swap_part == 0)); then
-        die "縮小対象 ($PART_NAME) の後ろに swap パーティション ${TRAILING_SWAP_NODES[*]} があります。--replace-swap-partition を付けると、予約時にそれらを削除して再起動後に同じ容量の /swapfile を作成します"
+    if ((${#TRAILING_SWAP_NODES[@]} > 0)) && ((replace_swap_part == 0 && keep_swap_part == 0)); then
+        die "縮小対象 ($PART_NAME) の後ろに swap パーティション ${TRAILING_SWAP_NODES[*]} があります。--keep-swap-partition を付けると swap を残したままルートと swap の間に ISO を作れます (他に --replace-swap-partition / --recreate-swap-partition もあります)"
+    fi
+    if ((keep_swap_part == 1)) && ((${#TRAILING_SWAP_NODES[@]} == 0)); then
+        die "--keep-swap-partition が指定されましたが、縮小対象 ($PART_NAME) の後ろに swap パーティションがありません (オプション無しで予約できます)"
     fi
 
     # カーネルコマンドラインの resume= (休止状態からの復帰先) の扱い。
@@ -290,15 +308,25 @@ main() {
         for _swap_node in "${TRAILING_SWAP_NODES[@]:-}"; do
             [[ -n "$_swap_node" && "$RESUME_NODE" == "$_swap_node" ]] && RESUME_ON_DELETED_SWAP=1
         done
-        if ((RESUME_ON_DELETED_SWAP == 1 && recreate_swap_part == 1)); then
+        if ((RESUME_ON_DELETED_SWAP == 1 && keep_swap_part == 1)); then
+            : # swap を残すため resume= はそのまま。ただし休止イメージから古い FS 状態へ
+              # 復帰しないよう、予約時と起動時 (premount) に swap を初期化して無効化する
+        elif ((RESUME_ON_DELETED_SWAP == 1 && recreate_swap_part == 1)); then
             : # 同じ UUID で swap を作り直すため resume= はそのまま使える
         elif ((RESUME_ON_DELETED_SWAP == 1 && replace_swap_part == 1)); then
             : # 削除する swap が resume 先。予約時に GRUB の resume= を外す
         elif ((RESUME_ON_DELETED_SWAP == 1)); then
-            die "カーネルコマンドラインの resume=$RESUME_SPEC は末尾の swap パーティション ($RESUME_NODE) を指しています。--replace-swap-partition を付けると、swap 削除とあわせて GRUB の resume= も外して予約できます"
+            die "カーネルコマンドラインの resume=$RESUME_SPEC は末尾の swap パーティション ($RESUME_NODE) を指しています。--keep-swap-partition (swap を残す) か --replace-swap-partition (swap 削除とあわせて GRUB の resume= も外す) を付けて予約できます"
         else
             die "カーネルコマンドラインに resume=$RESUME_SPEC があります。削除対象ではないデバイスが休止状態の復帰先のため、このままでは縮小できません。休止状態を使わない場合は /etc/default/grub の GRUB_CMDLINE_LINUX_DEFAULT から resume=... を外して update-grub し、再起動してから再実行してください"
         fi
+    fi
+    # --keep-swap-partition で resume 先 swap の休止イメージを無効化するための情報
+    local RESUME_SWAP_NODE="" RESUME_SWAP_UUID="" RESUME_SWAP_LABEL=""
+    if ((keep_swap_part == 1 && RESUME_ON_DELETED_SWAP == 1)); then
+        RESUME_SWAP_NODE="$RESUME_NODE"
+        RESUME_SWAP_UUID=$(blkid -s UUID -o value "$RESUME_NODE" 2>/dev/null || true)
+        RESUME_SWAP_LABEL=$(blkid -s LABEL -o value "$RESUME_NODE" 2>/dev/null || true)
     fi
     if ((recreate_swap_part == 1)) && ((${#TRAILING_SWAP_NODES[@]} == 0)); then
         die "--recreate-swap-partition が指定されましたが、縮小対象 ($PART_NAME) の後ろに swap パーティションがありません"
@@ -306,7 +334,7 @@ main() {
     # /swapfile 方式に置き換える容量 (MiB 単位に切り捨て)。
     # swap パーティションを作り直す場合は swapfile を作らない。
     local SWAPFILE_BYTES=0
-    if ((${#TRAILING_SWAP_NODES[@]} > 0)) && ((recreate_swap_part == 0)); then
+    if ((${#TRAILING_SWAP_NODES[@]} > 0)) && ((recreate_swap_part == 0 && keep_swap_part == 0)); then
         SWAPFILE_BYTES=$((TRAILING_SWAP_BYTES / 1024 / 1024 * 1024 * 1024))
         ((SWAPFILE_BYTES > 0)) || die "swap パーティションの容量を特定できませんでした"
     fi
@@ -451,6 +479,15 @@ main() {
         echo "                    再起動時に ISO パーティションの後ろへ $(human $((SWAP_SECTORS * SECTOR_SIZE))) の"
         echo "                    swap パーティションを作り直します (UUID は元のまま: ${TRAILING_SWAP_UUID:-新規})"
         echo "                    ルート容量は増えず、休止状態 (resume=) もそのまま使えます"
+    fi
+    if ((keep_swap_part == 1)); then
+        echo "swap の保持       : swap パーティション ${TRAILING_SWAP_NODES[*]} はそのまま残します"
+        echo "                    (位置・容量・UUID・fstab・GRUB の resume= は変更しません)"
+        if [[ -n "$RESUME_SWAP_NODE" ]]; then
+            echo "                    休止イメージから古い状態へ復帰しないよう、予約時と再起動時に"
+            echo "                    $RESUME_SWAP_NODE を同じ UUID で初期化します (予約後は再起動完了まで"
+            echo "                    休止状態を使わないでください。使った場合、そのセッションは破棄されます)"
+        fi
     fi
     [[ -n "$SWAP_SRC" ]] && echo "swap ファイル       : $SWAP_SRC はそのまま残します (縮小の妨げになる場合は起動時に中止)"
     echo "=================================================="
@@ -687,6 +724,22 @@ EOU
         # initramfs 再構築の前に実施済み。
     fi
 
+    # --keep-swap-partition で resume 先 swap がある場合、古い休止イメージを
+    # 無効化する (同じ UUID・ラベルで mkswap し直して swap を有効化し直す)。
+    # 予約後に休止状態を使った場合に備え、起動時 premount でも同じ初期化を行う。
+    if [[ -n "$RESUME_SWAP_NODE" ]]; then
+        echo ">>> 休止イメージを無効化します ($RESUME_SWAP_NODE を同じ UUID で初期化)..."
+        swapoff "$RESUME_SWAP_NODE" || die "swapoff $RESUME_SWAP_NODE に失敗しました (メモリ不足の可能性があります。job は書いていません)"
+        if [[ -n "$RESUME_SWAP_UUID" && -n "$RESUME_SWAP_LABEL" ]]; then
+            mkswap -U "$RESUME_SWAP_UUID" -L "$RESUME_SWAP_LABEL" "$RESUME_SWAP_NODE" >/dev/null || die "mkswap $RESUME_SWAP_NODE に失敗しました"
+        elif [[ -n "$RESUME_SWAP_UUID" ]]; then
+            mkswap -U "$RESUME_SWAP_UUID" "$RESUME_SWAP_NODE" >/dev/null || die "mkswap $RESUME_SWAP_NODE に失敗しました"
+        else
+            mkswap "$RESUME_SWAP_NODE" >/dev/null || die "mkswap $RESUME_SWAP_NODE に失敗しました"
+        fi
+        swapon "$RESUME_SWAP_NODE" || echo "警告: swapon $RESUME_SWAP_NODE に失敗しました (再起動時に fstab から有効化されます)"
+    fi
+
     # ---------- job を記録 (最後に書く: ここから先は次回起動で自動実行) ----------
     # ISO パーティション番号は空き番号の最小 (ルート番号+1 が空きとは限らない)
     local -A used_parts=()
@@ -737,6 +790,10 @@ SWAP_START=$SWAP_START
 SWAP_SECTORS=$SWAP_SECTORS
 SWAP_UUID=$TRAILING_SWAP_UUID
 SWAP_LABEL=$TRAILING_SWAP_LABEL
+KEEP_SWAP_PART=$keep_swap_part
+RESUME_SWAP_NODE=$RESUME_SWAP_NODE
+RESUME_SWAP_UUID=$RESUME_SWAP_UUID
+RESUME_SWAP_LABEL=$RESUME_SWAP_LABEL
 ISO_LABEL=$ISO_LABEL
 ISO_MOUNT=$ISO_MOUNT
 EOF
@@ -760,6 +817,9 @@ EOF
     fi
     if ((recreate_swap_part == 1)); then
         echo "再起動時に ISO パーティションの後ろへ swap パーティション ($(human $((SWAP_SECTORS * SECTOR_SIZE)))) を作り直します。"
+    fi
+    if ((keep_swap_part == 1)); then
+        echo "swap パーティション ${TRAILING_SWAP_NODES[*]} はそのまま残ります。再起動完了まで休止状態は使わないでください。"
     fi
     echo "再起動してください。途中で電源を切らないでください。"
     echo "中止したい場合は再起動前に: sudo ./reserve.sh --cancel"

@@ -205,6 +205,10 @@ while IFS='=' read -r _k _v; do
 		SWAP_SECTORS) SWAP_SECTORS="$_v" ;;
 		SWAP_UUID) SWAP_UUID="$_v" ;;
 		SWAP_LABEL) SWAP_LABEL="$_v" ;;
+		KEEP_SWAP_PART) KEEP_SWAP_PART="$_v" ;;
+		RESUME_SWAP_NODE) RESUME_SWAP_NODE="$_v" ;;
+		RESUME_SWAP_UUID) RESUME_SWAP_UUID="$_v" ;;
+		RESUME_SWAP_LABEL) RESUME_SWAP_LABEL="$_v" ;;
 		ISO_LABEL) ISO_LABEL="$_v" ;;
 		ISO_MOUNT) ISO_MOUNT="$_v" ;;
 		ATTEMPTS) ATTEMPTS="$_v" ;;
@@ -273,6 +277,23 @@ unmount_job
 RESIZE2FS=$(command -v resize2fs 2>/dev/null || echo /usr/sbin/resize2fs)
 command -v sfdisk >/dev/null 2>&1 || SFDISK=/sbin/sfdisk
 SFDISK=${SFDISK:-$(command -v sfdisk 2>/dev/null || echo /sbin/sfdisk)}
+
+# --keep-swap-partition: resume 先 swap に休止イメージが残っていると、縮小後に
+# 古い FS 状態へ復帰して壊す恐れがある。縮小前に同じ UUID で初期化して無効化する
+# (resume スクリプトはこの後に実行され、イメージが無いので通常起動になる)。
+if [ "${KEEP_SWAP_PART:-0}" = "1" ] && [ -n "${RESUME_SWAP_NODE:-}" ] && [ -b "${RESUME_SWAP_NODE}" ]; then
+	if [ "$(blkid -s TYPE -o value "${RESUME_SWAP_NODE}" 2>/dev/null)" = "swap" ]; then
+		command -v mkswap >/dev/null 2>&1 || fail_before_change "initramfs に mkswap がありません (休止イメージを無効化できません)"
+		logmsg "休止イメージを無効化します (${RESUME_SWAP_NODE} を同じ UUID で初期化)..."
+		if [ -n "${RESUME_SWAP_UUID:-}" ] && [ -n "${RESUME_SWAP_LABEL:-}" ]; then
+			mkswap -U "${RESUME_SWAP_UUID}" -L "${RESUME_SWAP_LABEL}" "${RESUME_SWAP_NODE}" >>"${LOG}" 2>&1 || fail_before_change "mkswap ${RESUME_SWAP_NODE} に失敗しました"
+		elif [ -n "${RESUME_SWAP_UUID:-}" ]; then
+			mkswap -U "${RESUME_SWAP_UUID}" "${RESUME_SWAP_NODE}" >>"${LOG}" 2>&1 || fail_before_change "mkswap ${RESUME_SWAP_NODE} に失敗しました"
+		else
+			mkswap "${RESUME_SWAP_NODE}" >>"${LOG}" 2>&1 || fail_before_change "mkswap ${RESUME_SWAP_NODE} に失敗しました"
+		fi
+	fi
+fi
 
 # ---- 1. FS を縮小 (必要な場合のみ) ----
 CUR_BLOCKS=$(dumpe2fs -h "${ROOT}" 2>/dev/null | sed -n 's/^Block count:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
