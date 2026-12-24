@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.7**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.8**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.9.8 の主な変更点
+
+- ISO ループブートエントリー追加で、Debian live ISO を Clonezilla と誤判定する問題を修正しました。判定を `live/filesystem.squashfs` の有無 (Debian live にもある) から、Clonezilla 固有の `Clonezilla-Live-Version` ファイルの有無に変更しています。
 
 ## v.6.9.7 の主な変更点
 

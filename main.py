@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.6.9.7")
+app = FastAPI(title="debian-UI", version="v.6.9.8")
 
 
 class CrossSiteGuardMiddleware:
@@ -8166,10 +8166,12 @@ async def _detect_boot_paths(iso_path: str) -> tuple[str, str, str]:
                     if c[0] == found[0]:
                         vmlinuz, initrd, boot_type = f"/{c[0]}", f"/{c[1]}", c[2]
                         break
-                # Detect Clonezilla: live/vmlinuz + live/filesystem.squashfs
+                # Detect Clonezilla: ルートの Clonezilla-Live-Version で判定する。
+                # live/filesystem.squashfs は Debian live にもあるため使えない
+                # (Debian live を Clonezilla と誤判定して ocs_* パラメータが付く)。
                 if boot_type == "live":
                     cz_check = await run_cmd(
-                        _sudo(f"test -f {shlex.quote(tmp + '/live/filesystem.squashfs')}"),
+                        _sudo(f"test -f {shlex.quote(tmp + '/Clonezilla-Live-Version')}"),
                         timeout=5,
                     )
                     if cz_check["returncode"] == 0:
