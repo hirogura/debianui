@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.1**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.10.1 の主な変更点
+
+- EasyLXD の「新規インスタンス」で「確認」を押したとき `imageList.map is not a function` になる問題を修正しました。イメージ一覧更新が中継の30秒タイムアウトを超えるとエラー応答を一覧として扱っていたため、タイムアウトを180秒に延ばし、フロント側でもエラー応答を正しくエラー表示するようになりました (EasyLXD v3.0.3)。
 
 ## v.6.10.0 の主な変更点
 

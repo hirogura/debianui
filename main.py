@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.6.10.0")
+app = FastAPI(title="debian-UI", version="v.6.10.1")
 
 
 class CrossSiteGuardMiddleware:
@@ -2463,7 +2463,13 @@ async def easylxd_proxy(request: Request, asset_path: str):
     }
     # インスタンス作成の SSE は apt 更新や Tailscale 設定で数分かかるため、
     # 既定の 30 秒で切れないよう長めのタイムアウトを使う。
-    upstream_timeout = 1800 if asset_path.startswith("api/") and asset_path.endswith("/stream") else 30
+    # イメージ一覧の更新は lxc image list が初回に30秒を超えることがある
+    if asset_path.startswith("api/") and asset_path.endswith("/stream"):
+        upstream_timeout = 1800
+    elif asset_path == "api/images/refresh":
+        upstream_timeout = 180
+    else:
+        upstream_timeout = 30
     try:
         resp = await asyncio.to_thread(
             lambda: _SELFCODE_OPENER.open(upstream, timeout=upstream_timeout)
