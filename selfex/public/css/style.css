@@ -27,7 +27,7 @@ body{font-family:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-ser
 .view-btn.active{background:var(--accent-color);color:white}
 .action-btn.active{background:var(--accent-light);color:var(--accent-color)}
 .main-container{display:flex;flex:1;overflow:hidden}
-.sidebar{width:240px;background:var(--bg-primary);border-right:1px solid var(--border-color);display:flex;flex-direction:column;overflow:hidden}
+.sidebar{width:240px;flex-shrink:0;background:var(--bg-primary);border-right:1px solid var(--border-color);display:flex;flex-direction:column;overflow:hidden}
 .sidebar-header{padding:10px 14px;border-bottom:1px solid var(--border-color)}
 #sidebar .sidebar-header{display:flex;align-items:center;justify-content:space-between}
 .tree-header-btns{display:flex;align-items:center;gap:2px}
@@ -136,7 +136,9 @@ body{font-family:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-ser
 /* ── 2分割表示（下ペイン） ── */
 .split-resize-handle{height:5px;flex-shrink:0;background:transparent;cursor:row-resize;transition:background .15s;position:relative;z-index:5;border-top:1px solid var(--border-color)}
 .split-resize-handle:hover,.split-resize-handle:active{background:var(--accent-color)}
-.split-pane{flex:1;min-height:80px;display:flex;flex-direction:column;overflow:hidden;border-top:1px solid var(--border-color);background:var(--bg-primary)}
+.pane-row{flex:1;min-height:80px;display:flex;overflow:hidden}
+.pane-main{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.split-pane{flex:1;min-height:80px;display:flex;flex-direction:row;overflow:hidden;border-top:1px solid var(--border-color);background:var(--bg-primary)}
 .split-pane[hidden],.split-resize-handle[hidden]{display:none}
 .split-toolbar{display:flex;align-items:center;gap:8px;padding:6px 14px;border-bottom:1px solid var(--border-color)}
 .split-title{font-size:11px;text-transform:uppercase;color:var(--text-tertiary);letter-spacing:.5px;font-weight:600;white-space:nowrap}
@@ -336,3 +338,6 @@ body{font-family:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-ser
 .disk-btn.unmount{color:var(--danger-color);border-color:var(--danger-color)}
 .disk-btn.unmount:hover{background:var(--danger-color);color:#fff}
 .tree-empty-parts{font-size:12px;color:var(--text-tertiary);padding:2px 6px 2px 23px}
+
+/* ドラッグ中は遷移アニメーションを止めて引っかかりを減らす */
+body.dnd-active .file-item,body.dnd-active .split-file-item,body.dnd-active .tree-item-content{transition:none}

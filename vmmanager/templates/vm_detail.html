@@ -23,6 +23,8 @@
             <button class="btn btn-secondary btn-sm" onclick="vmAction('suspend')"><i class="fas fa-pause"></i> 一時停止</button>
         {% endif %}
         <button class="btn btn-secondary btn-sm" onclick="vmAction('resume')"><i class="fas fa-play-circle"></i> 再開</button>
+        <button class="btn btn-secondary btn-sm" onclick="vmAction('pm_suspend')" title="ゲストOSをスタンバイ (ACPI S3) に入れます"><i class="fas fa-moon"></i> スタンバイ</button>
+        <button class="btn btn-secondary btn-sm" onclick="vmAction('pm_wakeup')" title="スタンバイ中のゲストOSを復帰させます"><i class="fas fa-sun"></i> スタンバイ復帰</button>
         <button class="btn btn-danger btn-sm" onclick="vmAction('undefine')"><i class="fas fa-trash"></i> 削除</button>
     </div>
     <label style="margin-left:12px;display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-secondary);cursor:pointer;white-space:nowrap" title="ホストOS起動時にこのVMも自動的に起動します (libvirt autostart)">
@@ -893,7 +895,7 @@ function vmAction(action) {
         .catch(err => alert('通信エラー: ' + err));
         return;
     }
-    const msgs = {stop:'シャットダウンしますか？',destroy:'強制停止しますか？',reboot:'再起動しますか？',suspend:'一時停止しますか？'};
+    const msgs = {stop:'シャットダウンしますか？',destroy:'強制停止しますか？',reboot:'再起動しますか？',suspend:'一時停止しますか？',pm_suspend:'ゲストOSをスタンバイに入れますか？'};
     if (msgs[action] && !confirm(msgs[action])) return;
     fetch(`/api/vm/${encodeURIComponent(VM_NAME)}/action`, {
         method: 'POST',
@@ -901,7 +903,7 @@ function vmAction(action) {
         body: JSON.stringify({action: action})
     })
     .then(r => r.json())
-    .then(d => { if (d.error) alert('エラー: ' + d.error); else location.reload(); })
+    .then(d => { if (d.error) alert('エラー: ' + d.error); else { if (d.message) alert(d.message); location.reload(); } })
     .catch(err => alert('通信エラー: ' + err));
 }
 

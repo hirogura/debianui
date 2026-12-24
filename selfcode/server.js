@@ -224,7 +224,7 @@ app.use(async (req, res, next) => {
 app.get("/api/status", (req, res) => {
   res.json({
     name: "selfcode",
-    version: "4.7.0",
+    version: "4.7.1",
     bootId: BOOT_ID,
     workspace: ROOT,
     distro: DISTRO,
@@ -2107,8 +2107,10 @@ async function loadGithubConfig() {
 }
 
 async function saveGithubConfig() {
-  await fsp.mkdir(path.dirname(GITHUB_CONFIG), { recursive: true });
-  await fsp.writeFile(GITHUB_CONFIG, JSON.stringify(githubCfg, null, 2));
+  await fsp.mkdir(path.dirname(GITHUB_CONFIG), { recursive: true, mode: 0o700 });
+  // トークンを含むため、所有者以外から読めない権限で保存する
+  await fsp.writeFile(GITHUB_CONFIG, JSON.stringify(githubCfg, null, 2), { mode: 0o600 });
+  await fsp.chmod(GITHUB_CONFIG, 0o600).catch(() => {});
 }
 
 // 現在アクティブな設定（設定1 / 設定2）

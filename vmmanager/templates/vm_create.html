@@ -33,6 +33,17 @@
                 <input type="checkbox" name="usb_tablet" id="usb_tablet">
                 <label for="usb_tablet">USBタブレット（Windows11などでマウス操作が安定します）</label>
             </div>
+            <div class="checkbox-group" style="white-space:nowrap">
+                <input type="checkbox" name="channel_spice" id="channel_spice" checked>
+                <label for="channel_spice">SPICE Agent (VNCクリップボード含む)</label>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;white-space:nowrap" title="VNCのkeysymを物理キーへ変換するテーブルです。ゲスト側のキーボードレイアウトに合わせてください">
+                <label for="vnc_keymap" style="display:inline;margin:0;font-size:12px">キーマップ</label>
+                <select id="vnc_keymap" name="vnc_keymap" style="width:auto;padding:3px 6px;font-size:11px">
+                    <option value="ja" selected>日本語 (ja)</option>
+                    <option value="en-us">英語 (en-us)</option>
+                </select>
+            </div>
         </div>
     </div>
     <div class="form-row">
@@ -242,6 +253,8 @@ function collectFormData() {
         cpu_pinning: f.elements['cpu_pinning'].checked,
         cpu_pinning_set: f.elements['cpu_pinning_set'].value.trim(),
         usb_tablet: f.elements['usb_tablet'].checked,
+        channel_spice: f.elements['channel_spice'].checked,
+        vnc_keymap: f.elements['vnc_keymap'].value,
         video_model: f.elements['video_model'].value,
         monitor_width: f.elements['monitor_width'] ? f.elements['monitor_width'].value : '',
         monitor_height: f.elements['monitor_height'] ? f.elements['monitor_height'].value : '',

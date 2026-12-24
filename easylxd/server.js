@@ -604,7 +604,21 @@ function killSession(session, instanceName) {
   activeTerminals.delete(instanceName);
 }
 
+// CSRF対策: ブラウザ経由のクロスサイト操作を拒否する。
+// Origin/Sec-Fetch-Site はブラウザが付けるため外部サイトからは偽装できない。
+// ヘッダが無い非ブラウザ（curl等）は従来通り許可する。
+function isCrossSite(req) {
+  const origin = req.headers.origin || '';
+  if (origin) {
+    try { if (new URL(origin).host !== (req.headers.host || '')) return true; } catch (e) { return true; }
+  }
+  return req.headers['sec-fetch-site'] === 'cross-site';
+}
+
 const server = http.createServer(async (req, res) => {
+  if (req.method !== 'GET' && isCrossSite(req)) {
+    return json(res, 403, { error: 'クロスサイトからの操作は許可されていません' });
+  }
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const pathname = url.pathname;
 
@@ -1822,7 +1836,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 // --- WebSocket Terminal (shared sessions + replay buffer + session persistence) ---
-const wss = new WebSocket.Server({ server });
+const wss = new WebSocket.Server({ server, verifyClient: (info, cb) => cb(!isCrossSite(info.req), 403) });
 
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);

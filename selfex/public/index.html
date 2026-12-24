@@ -36,12 +36,14 @@
       </div>
     </header>
     <div class="main-container">
+      <main class="content" id="content">
+        <div class="pane-row" id="top-pane">
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-header tree-header"><h3>フォルダツリー</h3><div class="tree-header-btns"><button class="oo-refresh" id="btn-tree-collapse" title="すべて折り畳む"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg></button><button class="oo-refresh" id="btn-tree-reload" title="フォルダツリーを更新"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button></div></div>
         <div class="tree-container" id="tree-container"></div>
       </aside>
       <div class="resize-handle" id="resize-handle"></div>
-      <main class="content" id="content">
+          <div class="pane-main">
         <div class="toolbar">
           <span class="item-count" id="item-count">0 件</span>
           <div class="sort-controls"><select id="sort-select"><option value="name">名前順</option><option value="size">サイズ順</option><option value="modified">更新日時順</option></select></div>
@@ -50,8 +52,15 @@
           <div class="selection-rect" id="selection-rect"></div>
           <div class="file-list" id="file-list"></div>
         </div>
+          </div>
+        </div>
         <div class="split-resize-handle" id="split-resize-handle" hidden title="上下の区切り"></div>
         <div class="split-pane" id="split-pane" hidden>
+          <aside class="sidebar split-sidebar" id="split-sidebar">
+            <div class="sidebar-header tree-header"><h3>フォルダツリー</h3></div>
+            <div class="tree-container" id="split-tree-container"></div>
+          </aside>
+          <div class="pane-main">
           <div class="split-toolbar">
             <span class="split-title">下ペイン</span>
             <div class="path-bar split-path-bar">
@@ -65,6 +74,7 @@
           <div class="file-list-wrapper split-wrapper" id="split-wrapper">
             <div class="selection-rect" id="split-selection-rect"></div>
             <div class="file-list split-file-list" id="split-file-list"></div>
+          </div>
           </div>
         </div>
       </main>

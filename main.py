@@ -46,7 +46,46 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.6.8.0")
+app = FastAPI(title="debian-UI", version="v.6.9.0")
+
+
+class CrossSiteGuardMiddleware:
+    """CSRF対策: ブラウザ経由のクロスサイト操作・接続を拒否する。
+
+    Origin/Sec-Fetch-Site はブラウザが付けるため外部サイトからは偽装できない。
+    ヘッダが無い非ブラウザ（curl等）は従来通り許可する。
+    変更系HTTPリクエストとWebSocket接続（ターミナル等）が対象。
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            method = scope.get("method", "GET")
+            if scope["type"] == "websocket" or method not in ("GET", "HEAD", "OPTIONS"):
+                headers = {k.decode("latin-1").lower(): v.decode("latin-1")
+                           for k, v in scope.get("headers", [])}
+                origin = headers.get("origin", "")
+                cross = headers.get("sec-fetch-site") == "cross-site"
+                if origin:
+                    from urllib.parse import urlparse as _urlparse
+                    if _urlparse(origin).netloc != headers.get("host", ""):
+                        cross = True
+                if cross:
+                    if scope["type"] == "websocket":
+                        await send({"type": "websocket.close", "code": 4403})
+                    else:
+                        body = '{"error":"クロスサイトからの操作は許可されていません"}'.encode()
+                        await send({"type": "http.response.start", "status": 403,
+                                    "headers": [[b"content-type", b"application/json; charset=utf-8"],
+                                                [b"content-length", str(len(body)).encode()]]})
+                        await send({"type": "http.response.body", "body": body})
+                    return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(CrossSiteGuardMiddleware)
 
 
 @app.middleware("http")

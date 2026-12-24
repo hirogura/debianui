@@ -14,7 +14,7 @@ import urllib.request
 from urllib.parse import urlparse, parse_qs
 
 PORT = 3361
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_DIR = os.path.join(BASE_DIR, "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
@@ -3911,6 +3911,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             super().do_GET()
 
     def do_POST(self):
+        # CSRF対策: ブラウザ経由のクロスサイトPOSTを拒否する。
+        # Origin/Sec-Fetch-Site はブラウザが付けるため外部サイトからは偽装できない。
+        # ヘッダが無い非ブラウザ（curl等）は従来通り許可する。
+        origin = self.headers.get("Origin", "")
+        if origin:
+            host = self.headers.get("Host", "")
+            if urlparse(origin).netloc != host:
+                self._json({"error": "クロスサイトからの操作は許可されていません"}, 403)
+                return
+        if self.headers.get("Sec-Fetch-Site", "") == "cross-site":
+            self._json({"error": "クロスサイトからの操作は許可されていません"}, 403)
+            return
         p = urlparse(self.path)
         cl = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(cl) if cl else b""
@@ -3949,10 +3961,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         else: self._json({"error": "not found"}, 404)
 
     def do_OPTIONS(self):
-        self.send_response(200)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        # CORSは許可しない（同一オリジンのみ）
+        self.send_response(405)
         self.end_headers()
 
     def _wipe_running(self):
@@ -4838,7 +4848,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Accel-Buffering", "no")
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         interval = 0.5
         try:
@@ -4874,7 +4883,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _json(self, data, code=200):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(json.dumps(data, ensure_ascii=False).encode("utf-8"))
 

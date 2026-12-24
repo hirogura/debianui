@@ -1141,7 +1141,17 @@ async function ooBridgeInfo() {
 function ooEnsureBridgeListen(ip) {
   if (!ip || ooBridgeServers[ip]) return;
   try {
-    const srv = http.createServer(app);
+    /* ブリッジ経由では OnlyOffice が使う2経路だけを許可する。
+       コンテナから認証なしで全API (削除・ターミナル等) に届かないようにする。 */
+    const srv = http.createServer((req, res) => {
+      let pathname = '';
+      try { pathname = new URL(req.url, 'http://bridge').pathname; } catch (e) {}
+      const allowed =
+        (req.method === 'GET' && pathname === '/api/view') ||
+        (req.method === 'POST' && pathname === '/api/onlyoffice/callback');
+      if (!allowed) { res.statusCode = 403; res.end('forbidden'); return; }
+      app(req, res);
+    });
     srv.on('error', () => {});
     srv.listen(PORT, ip, () => console.log('selfEx additionally listening on http://' + ip + ':' + PORT + ' (docker bridge)'));
     ooBridgeServers[ip] = srv;

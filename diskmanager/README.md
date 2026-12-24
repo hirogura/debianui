@@ -4,7 +4,7 @@
 ddrescueGUI の機能はそのままに、UI をサイドバー切替式に作り直したものです。
 
 - ツール名: **Disk Manager**
-- バージョン: **v.1.0.0**
+- バージョン: **v.1.0.1**
 - 動作環境: Ubuntu / Debian / CachyOS（Arch 系含む）（systemd を使用）
 - デフォルトポート: **3361**（`127.0.0.1` のみにバインド。LAN には非公開）
 - 公開方法: Tailscale Serve による HTTPS 化を想定（Tailnet 内のみ公開）
