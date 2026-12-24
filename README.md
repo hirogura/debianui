@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.8**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.9**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.9.9 の主な変更点
+
+- ISO ループブートエントリーの live 用パラメータを修正しました。live-boot が ISO を見つけるのは `iso-scan/filename=` ではなく `findiso=` のため、`boot=live components quiet splash findiso=$isofile` に変更しています (ISO 同梱 grub.cfg と同じ指定)。
 
 ## v.6.9.8 の主な変更点
 

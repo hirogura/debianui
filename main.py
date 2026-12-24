@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.6.9.8")
+app = FastAPI(title="debian-UI", version="v.6.9.9")
 
 
 class CrossSiteGuardMiddleware:
@@ -8325,7 +8325,9 @@ def _build_iso_grub_entry(menu_label: str, iso_rel: str, vmlinuz: str, initrd: s
         # vga=788 / --- は ISO 同梱 grub.cfg の Graphical install と同じ指定。
         params = "iso-scan/filename=$isofile iso-scan/ask_second_pass=true vga=788 --- quiet"
     elif boot_type == "live":
-        params = "boot=live iso-scan/filename=$isofile quiet splash"
+        # live-boot は iso-scan ではなく findiso で ISO を見つける
+        # (ISO 同梱 grub.cfg も boot=live components ... findiso= を使う)
+        params = "boot=live components quiet splash findiso=$isofile"
     else:
         params = "iso-scan/filename=$isofile quiet splash"
 
