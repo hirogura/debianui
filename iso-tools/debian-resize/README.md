@@ -92,6 +92,15 @@ swapファイル (例: `/swapfile`) がある場合は原則そのまま。
 削除 (swapoff し、fstab の該当行も除去。バックアップは予約手順で取得済み) し、
 再起動後に `debian-isopart-swapfile.service` が同じ容量の `/swapfile` を作成して
 fstab に登録します (縮小後のルートに swap ファイル分の空きが必要です)。
+`/swapfile` は fallocate で最初から全容量を確保するため、その分ルートの使用量と
+バックアップ (Clonezilla saveparts は EFI + ルートのみ対象) の容量が増えます。
+
+`--recreate-swap-partition` を付けると、代わりに再起動時の initramfs が
+ISO パーティションの後ろ (ディスク末尾側) に同じ容量・同じ UUID で
+swap パーティションを作り直します。ルート容量は増えず、fstab の UUID 指定も
+GRUB の `resume=` もそのまま使えるため休止状態も維持できます。バックアップ対象
+(EFI + ルート) にも保存先候補 (swap は除外) にも影響しません。容量は元の
+swap サイズが基本で、ディスク末尾に収まらない分だけ切り詰めます。
 なお休止状態 (スワップへの suspend) はこの方式では使えません。
 Debian インストーラーが書く GRUB の `resume=UUID=...` (削除する swap
 パーティションが復帰先) は、`reserve.sh` が予約時に `/etc/default/grub` 等から

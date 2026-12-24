@@ -25,7 +25,7 @@ depends() {
 install() {
 	inst_hook pre-mount 00 "$moddir/debian-isopart-wrapper.sh"
 	inst_simple "$moddir/debian-isopart-premount.sh" /lib/dracut/debian-isopart-premount.sh
-	for b in resize2fs sfdisk mke2fs mkfs.ext4 dumpe2fs e2fsck blkid partprobe findfs blockdev basename dirname head tail cut sort tee sync awk mknod; do
+	for b in resize2fs sfdisk mke2fs mkfs.ext4 dumpe2fs e2fsck blkid partprobe mkswap findfs blockdev basename dirname head tail cut sort tee sync awk mknod; do
 		inst_multiple "$b" 2>/dev/null || true
 	done
 	if command -v lvm >/dev/null 2>&1; then

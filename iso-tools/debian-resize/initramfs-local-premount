@@ -200,6 +200,11 @@ while IFS='=' read -r _k _v; do
 		ISO_PART) ISO_PART="$_v" ;;
 		ISO_START) ISO_START="$_v" ;;
 		ISO_SECTORS) ISO_SECTORS="$_v" ;;
+		SWAP_PART) SWAP_PART="$_v" ;;
+		SWAP_START) SWAP_START="$_v" ;;
+		SWAP_SECTORS) SWAP_SECTORS="$_v" ;;
+		SWAP_UUID) SWAP_UUID="$_v" ;;
+		SWAP_LABEL) SWAP_LABEL="$_v" ;;
 		ISO_LABEL) ISO_LABEL="$_v" ;;
 		ISO_MOUNT) ISO_MOUNT="$_v" ;;
 		ATTEMPTS) ATTEMPTS="$_v" ;;
@@ -219,6 +224,17 @@ case "${DISK}" in
 	*[0-9]) ISO_NODE="${DISK}p${ISO_PART}" ;;
 	*) ISO_NODE="${DISK}${ISO_PART}" ;;
 esac
+# swap パーティション作り直し (job に SWAP_SECTORS がある場合のみ)
+case "${SWAP_SECTORS:-}" in ''|*[!0-9]*) SWAP_SECTORS=0 ;; esac
+SWAP_NODE=""
+if [ "${SWAP_SECTORS}" -gt 0 ]; then
+	is_num "${SWAP_PART:-}" && is_num "${SWAP_START:-}" || \
+		fail_before_change "job の swap 作り直し情報が不正です"
+	case "${DISK}" in
+		*[0-9]) SWAP_NODE="${DISK}p${SWAP_PART}" ;;
+		*) SWAP_NODE="${DISK}${SWAP_PART}" ;;
+	esac
+fi
 
 # ルートの取り違え防止
 _cur_uuid=$(blkid -s UUID -o value "${ROOT}" 2>/dev/null)
@@ -409,12 +425,68 @@ fi
 ISO_UUID=$(blkid -s UUID -o value "${ISO_NODE}" 2>/dev/null)
 [ -n "${ISO_UUID}" ] || fail_resume "ISO パーティションの UUID を取得できませんでした"
 
+# ---- 4b. swap パーティションを作り直す (指定時のみ) ----
+if [ "${SWAP_SECTORS}" -gt 0 ]; then
+	if ! "${SFDISK}" -d "${DISK}" 2>/dev/null | grep -Eq "start=[[:space:]]*${SWAP_START},"; then
+		CHANGED=1
+		logmsg "swap パーティションを作成中 (start=${SWAP_START} size=${SWAP_SECTORS})..."
+		printf 'start=%s,size=%s,type=swap,name="swap"\n' "${SWAP_START}" "${SWAP_SECTORS}" | \
+			"${SFDISK}" --force --append "${DISK}" >>"${LOG}" 2>&1 || \
+			fail_resume "sfdisk による swap パーティション作成に失敗しました"
+		sync 2>/dev/null
+	fi
+	{ partprobe "${DISK}" >/dev/null 2>&1 || blockdev --rereadpt "${DISK}" >/dev/null 2>&1 || true; }
+	udevadm trigger >/dev/null 2>&1 || true
+	udevadm settle --timeout=10 >/dev/null 2>&1 || true
+	_i=0
+	while [ ! -b "${SWAP_NODE}" ] && [ "${_i}" -lt 20 ]; do
+		sleep 0.5 2>/dev/null || sleep 1
+		_i=$((_i + 1))
+	done
+	case "${DISK}" in
+		*[0-9]) _swap_part_name="${DISK_NAME}p${SWAP_PART}" ;;
+		*) _swap_part_name="${DISK_NAME}${SWAP_PART}" ;;
+	esac
+	if [ ! -b "${SWAP_NODE}" ] && [ -e "/sys/block/${DISK_NAME}/${_swap_part_name}/dev" ]; then
+		_dev=$(cat "/sys/block/${DISK_NAME}/${_swap_part_name}/dev" 2>/dev/null)
+		[ -n "${_dev}" ] && mknod "${SWAP_NODE}" b "${_dev%%:*}" "${_dev##*:}" 2>/dev/null
+	fi
+	[ -b "${SWAP_NODE}" ] || fail_resume "swap パーティション ${SWAP_NODE} が見えません (次回起動で再開します)"
+	SWAP_CUR_TYPE=$(blkid -s TYPE -o value "${SWAP_NODE}" 2>/dev/null)
+	SWAP_CUR_UUID=$(blkid -s UUID -o value "${SWAP_NODE}" 2>/dev/null)
+	if [ "${SWAP_CUR_TYPE}" = "swap" ] && { [ -z "${SWAP_UUID:-}" ] || [ "${SWAP_CUR_UUID}" = "${SWAP_UUID}" ]; }; then
+		logmsg "swap パーティションは作成済みです"
+	else
+		SWAP_CUR_SECTORS=$(part_sectors_info "${SWAP_NODE}" size)
+		if [ -n "${SWAP_CUR_SECTORS}" ] && [ "${SWAP_CUR_SECTORS}" != "${SWAP_SECTORS}" ]; then
+			fail_resume "swap パーティションのサイズが想定外です current=${SWAP_CUR_SECTORS} expected=${SWAP_SECTORS}"
+		fi
+		command -v mkswap >/dev/null 2>&1 || fail_resume "initramfs に mkswap がありません"
+		logmsg "swap パーティションを mkswap 中 (UUID=${SWAP_UUID:-新規})..."
+		if [ -n "${SWAP_UUID:-}" ] && [ -n "${SWAP_LABEL:-}" ]; then
+			mkswap -U "${SWAP_UUID}" -L "${SWAP_LABEL}" "${SWAP_NODE}" >>"${LOG}" 2>&1 || \
+				fail_resume "mkswap が失敗しました"
+		elif [ -n "${SWAP_UUID:-}" ]; then
+			mkswap -U "${SWAP_UUID}" "${SWAP_NODE}" >>"${LOG}" 2>&1 || \
+				fail_resume "mkswap が失敗しました"
+		else
+			mkswap "${SWAP_NODE}" >>"${LOG}" 2>&1 || fail_resume "mkswap が失敗しました"
+		fi
+		SWAP_UUID=$(blkid -s UUID -o value "${SWAP_NODE}" 2>/dev/null)
+	fi
+fi
+
 # ---- 5. fstab 登録と後片付け ----
 mount_job rw || fail_resume "fstab 登録のためにルートを書き込み可能で開けません"
 mkdir -p "${JOB_MNT}${ISO_MOUNT}" "${JOB_MNT}/var/log" "${JOB_MNT}/etc/debian-isopart" 2>/dev/null
 cp "${LOG}" "${JOB_MNT}/var/log/debian-isopart.log" 2>/dev/null
 if ! grep -Eq "^[^#]*[[:space:]]${ISO_MOUNT}[[:space:]]" "${JOB_MNT}/etc/fstab"; then
 	printf 'UUID=%s  %s  ext4  defaults,noatime  0  2\n' "${ISO_UUID}" "${ISO_MOUNT}" >> "${JOB_MNT}/etc/fstab"
+fi
+if [ "${SWAP_SECTORS}" -gt 0 ] && [ -n "${SWAP_UUID:-}" ]; then
+	if ! grep -qs "^UUID=${SWAP_UUID}[[:space:]]" "${JOB_MNT}/etc/fstab"; then
+		printf 'UUID=%s none swap sw 0 0\n' "${SWAP_UUID}" >> "${JOB_MNT}/etc/fstab"
+	fi
 fi
 rm -f "${JOB}"
 sync 2>/dev/null

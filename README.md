@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.3**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.9.4**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.9.4 の主な変更点
+
+- ISO パーティション作成予約に「swapパーティションを作り直す」選択肢 (`reserve.sh --recreate-swap-partition`、GRUB編集タブのチェックボックス) を追加しました。末尾の swap パーティションを削除し、再起動時に ISO パーティションの後ろへ同じ容量・同じ UUID で作り直します。swap ファイル方式と違いルート容量・バックアップ容量が増えず、GRUB の `resume=` もそのまま使えるため休止状態も維持できます。
 
 ## v.6.9.3 の主な変更点
 

@@ -54,6 +54,7 @@ if [ -x /usr/sbin/lvm ]; then
 		ln -sf lvm "${DESTDIR}/usr/sbin/${_lvcent}" 2>/dev/null || true
 	done
 fi
+copy_exec /sbin/mkswap
 copy_exec /sbin/e2fsck
 copy_exec /sbin/blkid
 copy_exec /sbin/partprobe

@@ -15,6 +15,9 @@
 #   sudo ./reserve.sh 10G --replace-swap-partition
 #        # ルートの後ろにある swap パーティションを削除し、再起動後に
 #        # 同じ容量の /swapfile を作成して swap 方式を移行する
+#   sudo ./reserve.sh 10G --recreate-swap-partition
+#        # swap パーティションを削除し、ISO パーティションの後ろに同じ容量・
+#        # 同じ UUID で swap パーティションを作り直す (ルート容量が増えない)
 #   sudo ./reserve.sh --dry-run 10G  # 計画だけ表示 (何もしない)
 #   sudo ./reserve.sh --cancel       # 予約を取り消す (縮小前のみ)
 #
@@ -60,6 +63,11 @@ usage() {
                        ルート (PV) の後ろにある swap パーティションを削除し、
                        再起動後に同じ容量の /swapfile を作成して fstab に登録する
                        (swap パーティションが後ろにあると予約できない場合用)
+    --recreate-swap-partition
+                       ルート (PV) の後ろにある swap パーティションを削除し、
+                       ISO パーティションの後ろに同じ容量・同じ UUID で
+                       swap パーティションを作り直す (/swapfile 方式と違い
+                       ルート容量・バックアップ容量が増えない。休止状態も維持)
     --cancel           予約 (job) を削除。縮小が始まる前にのみ有効
     --yes              最終確認プロンプトを省略 (スクリプト実行用)
     -h, --help         この表示
@@ -89,13 +97,14 @@ parse_size() {
 }
 
 main() {
-    local size_arg="" dry_run=0 drop_swap=0 replace_swap_part=0 cancel=0 yes_flag=0
+    local size_arg="" dry_run=0 drop_swap=0 replace_swap_part=0 recreate_swap_part=0 cancel=0 yes_flag=0
     while (($#)); do
         case "$1" in
             -h|--help) usage; exit 0 ;;
             --dry-run) dry_run=1 ;;
             --drop-swapfile) drop_swap=1 ;;
             --replace-swap-partition) replace_swap_part=1 ;;
+            --recreate-swap-partition) recreate_swap_part=1; replace_swap_part=1 ;;
             --cancel) cancel=1 ;;
             --yes) yes_flag=1 ;;
             -*) die "不明なオプション: $1" ;;
@@ -238,7 +247,7 @@ main() {
     # 予約の確定時にそれらを削除し、再起動後に swap ファイルへ置き換える (後述)。
     local ROOT_END=$((ROOT_START + ROOT_SECTORS - 1)) pdir pname pend pfstype
     local -a TRAILING_SWAP_NODES=() TRAILING_SWAP_NUMS=()
-    local TRAILING_SWAP_BYTES=0 pnum
+    local TRAILING_SWAP_BYTES=0 pnum TRAILING_SWAP_UUID="" TRAILING_SWAP_LABEL=""
     for pdir in /sys/block/$DISK_NAME/*/; do
         [[ -f "$pdir/size" && -f "$pdir/start" ]] || continue
         pname=$(basename "$pdir")
@@ -250,6 +259,10 @@ main() {
             pnum="${pname#$DISK_NAME}"; pnum="${pnum#p}"
             TRAILING_SWAP_NODES+=("/dev/$pname")
             TRAILING_SWAP_NUMS+=("$pnum")
+            if [[ -z "$TRAILING_SWAP_UUID" ]]; then
+                TRAILING_SWAP_UUID=$(blkid -s UUID -o value "/dev/$pname" 2>/dev/null || true)
+                TRAILING_SWAP_LABEL=$(blkid -s LABEL -o value "/dev/$pname" 2>/dev/null || true)
+            fi
             TRAILING_SWAP_BYTES=$((TRAILING_SWAP_BYTES + $(cat "$pdir/size") * SECTOR_SIZE))
         else
             die "縮小対象 ($PART_NAME) の後ろにパーティション $pname (FSTYPE=${pfstype:-不明}) があります。後半に ISO を作れません"
@@ -277,7 +290,9 @@ main() {
         for _swap_node in "${TRAILING_SWAP_NODES[@]:-}"; do
             [[ -n "$_swap_node" && "$RESUME_NODE" == "$_swap_node" ]] && RESUME_ON_DELETED_SWAP=1
         done
-        if ((RESUME_ON_DELETED_SWAP == 1 && replace_swap_part == 1)); then
+        if ((RESUME_ON_DELETED_SWAP == 1 && recreate_swap_part == 1)); then
+            : # 同じ UUID で swap を作り直すため resume= はそのまま使える
+        elif ((RESUME_ON_DELETED_SWAP == 1 && replace_swap_part == 1)); then
             : # 削除する swap が resume 先。予約時に GRUB の resume= を外す
         elif ((RESUME_ON_DELETED_SWAP == 1)); then
             die "カーネルコマンドラインの resume=$RESUME_SPEC は末尾の swap パーティション ($RESUME_NODE) を指しています。--replace-swap-partition を付けると、swap 削除とあわせて GRUB の resume= も外して予約できます"
@@ -285,9 +300,13 @@ main() {
             die "カーネルコマンドラインに resume=$RESUME_SPEC があります。削除対象ではないデバイスが休止状態の復帰先のため、このままでは縮小できません。休止状態を使わない場合は /etc/default/grub の GRUB_CMDLINE_LINUX_DEFAULT から resume=... を外して update-grub し、再起動してから再実行してください"
         fi
     fi
-    # /swapfile 方式に置き換える容量 (MiB 単位に切り捨て)
+    if ((recreate_swap_part == 1)) && ((${#TRAILING_SWAP_NODES[@]} == 0)); then
+        die "--recreate-swap-partition が指定されましたが、縮小対象 ($PART_NAME) の後ろに swap パーティションがありません"
+    fi
+    # /swapfile 方式に置き換える容量 (MiB 単位に切り捨て)。
+    # swap パーティションを作り直す場合は swapfile を作らない。
     local SWAPFILE_BYTES=0
-    if ((${#TRAILING_SWAP_NODES[@]} > 0)); then
+    if ((${#TRAILING_SWAP_NODES[@]} > 0)) && ((recreate_swap_part == 0)); then
         SWAPFILE_BYTES=$((TRAILING_SWAP_BYTES / 1024 / 1024 * 1024 * 1024))
         ((SWAPFILE_BYTES > 0)) || die "swap パーティションの容量を特定できませんでした"
     fi
@@ -320,6 +339,20 @@ main() {
         ROOT_NEW_BLOCKS=$((ROOT_NEW_BYTES / BLOCK_SIZE))
     fi
     ((ISO_END <= DISK_SECTORS - 34)) || die "ディスク後端 (GPT バックアップ領域) に収まりません"
+
+    # swap パーティションを作り直す場合の配置 (ISO の後ろ、ディスク末尾側)。
+    # 元の容量を基本とし、収まらない分だけ切り詰める (アライメント分)。
+    local SWAP_START=0 SWAP_SECTORS=0
+    if ((recreate_swap_part == 1)); then
+        SWAP_START=$(( (ISO_END + 1 + ALIGN - 1) / ALIGN * ALIGN ))
+        local _swap_avail=$((DISK_SECTORS - 34 - SWAP_START + 1))
+        local _swap_want=$((TRAILING_SWAP_BYTES / SECTOR_SIZE))
+        SWAP_SECTORS=$_swap_want
+        ((SWAP_SECTORS > _swap_avail)) && SWAP_SECTORS=$_swap_avail
+        SWAP_SECTORS=$((SWAP_SECTORS / ALIGN * ALIGN))
+        ((SWAP_SECTORS * SECTOR_SIZE >= 512 * 1024 * 1024)) || \
+            die "swap パーティションを作り直す空きが不足します (ISO サイズを小さくしてください)"
+    fi
 
     # swap パーティションを swap ファイルに置き換える場合、縮小後のルートに
     # swap ファイル分の空き (と余裕) が残ることを確認する
@@ -413,6 +446,12 @@ main() {
             echo "                    initramfs の resume 設定も無効化します (休止状態は使えなくなります)"
         fi
     fi
+    if ((recreate_swap_part == 1)); then
+        echo "swap の作り直し   : swap パーティション ${TRAILING_SWAP_NODES[*]} を予約確定時に削除し、"
+        echo "                    再起動時に ISO パーティションの後ろへ $(human $((SWAP_SECTORS * SECTOR_SIZE))) の"
+        echo "                    swap パーティションを作り直します (UUID は元のまま: ${TRAILING_SWAP_UUID:-新規})"
+        echo "                    ルート容量は増えず、休止状態 (resume=) もそのまま使えます"
+    fi
     [[ -n "$SWAP_SRC" ]] && echo "swap ファイル       : $SWAP_SRC はそのまま残します (縮小の妨げになる場合は起動時に中止)"
     echo "=================================================="
 
@@ -485,6 +524,11 @@ main() {
     # swap パーティションを削除する場合、initramfs 再構築の前に resume 設定を
     # 無効化する。再構築後に書くと、今回の initramfs に旧 UUID が残って
     # local-premount/resume がデバイスを探し約30秒起動が遅れる。
+    if ((recreate_swap_part == 1)) && [[ -n "$TRAILING_SWAP_UUID" ]]; then
+        # 同じ UUID で swap を作り直すため、resume 設定はその UUID を指したままにする
+        mkdir -p /etc/initramfs-tools/conf.d
+        printf 'RESUME=UUID=%s\n' "$TRAILING_SWAP_UUID" > /etc/initramfs-tools/conf.d/resume
+    fi
     if ((SWAPFILE_BYTES > 0)); then
         mkdir -p /etc/initramfs-tools/conf.d
         printf 'RESUME=none\n' > /etc/initramfs-tools/conf.d/resume
@@ -556,16 +600,29 @@ main() {
     # initramfs の検証が済んだこの時点で、後ろの swap パーティションを削除する。
     # (失敗しても job はまだ書かない。パーティションテーブルと fstab の
     #  バックアップはバックアップ手順で取得済み。)
-    if ((SWAPFILE_BYTES > 0)); then
-        echo ">>> swap パーティションを削除して swap ファイル方式へ移行します..."
+    if ((SWAPFILE_BYTES > 0 || recreate_swap_part == 1)); then
+        if ((recreate_swap_part == 1)); then
+            echo ">>> swap パーティションを削除します (再起動時に ISO の後ろへ作り直します)..."
+        else
+            echo ">>> swap パーティションを削除して swap ファイル方式へ移行します..."
+        fi
         local swap_node swap_uuid
         for swap_node in "${TRAILING_SWAP_NODES[@]}"; do
             swap_uuid=$(blkid -s UUID -o value "$swap_node" 2>/dev/null || true)
             swapoff "$swap_node" 2>/dev/null || true
-            if [[ -n "$swap_uuid" ]]; then
-                awk -v s="UUID=$swap_uuid" '$3 != "swap" || $1 != s' /etc/fstab > /etc/fstab.tmp && cat /etc/fstab.tmp > /etc/fstab && rm -f /etc/fstab.tmp
+            if ((recreate_swap_part == 0)); then
+                if [[ -n "$swap_uuid" ]]; then
+                    awk -v s="UUID=$swap_uuid" '$3 != "swap" || $1 != s' /etc/fstab > /etc/fstab.tmp && cat /etc/fstab.tmp > /etc/fstab && rm -f /etc/fstab.tmp
+                fi
+                awk -v s="$swap_node" '$3 != "swap" || $1 != s' /etc/fstab > /etc/fstab.tmp && cat /etc/fstab.tmp > /etc/fstab && rm -f /etc/fstab.tmp
+            else
+                # 作り直し時は同じ UUID になるため UUID 指定の fstab 行は残し、
+                # デバイスパス指定の行だけ UUID 指定へ寄せる
+                awk -v s="$swap_node" '$3 != "swap" || $1 != s' /etc/fstab > /etc/fstab.tmp && cat /etc/fstab.tmp > /etc/fstab && rm -f /etc/fstab.tmp
+                if [[ -n "$swap_uuid" ]] && ! grep -qs "^UUID=$swap_uuid[[:space:]]" /etc/fstab; then
+                    printf 'UUID=%s none swap sw 0 0\n' "$swap_uuid" >> /etc/fstab
+                fi
             fi
-            awk -v s="$swap_node" '$3 != "swap" || $1 != s' /etc/fstab > /etc/fstab.tmp && cat /etc/fstab.tmp > /etc/fstab && rm -f /etc/fstab.tmp
         done
         sync
         local si
@@ -577,6 +634,9 @@ main() {
         sync
         partprobe "$DISK" 2>/dev/null || true
 
+        if ((recreate_swap_part == 1)); then
+            echo "  再起動時に swap パーティション ($(human $((SWAP_SECTORS * SECTOR_SIZE)))) を作り直します"
+        else
         # 再起動後に /swapfile を作成するワンショットサービスを用意する
         # (マーカーが消えたら ConditionPathExists で二度と動かない)
         mkdir -p /usr/local/lib
@@ -622,7 +682,8 @@ EOU
         systemctl enable debian-isopart-swapfile.service >/dev/null 2>&1 \
             || die "swapfile 作成サービスの有効化に失敗しました"
         echo "  再起動後に /swapfile ($(human $SWAPFILE_BYTES)) を作成します (debian-isopart-swapfile.service)"
-        # initramfs の resume 設定 (RESUME=none) と GRUB の resume= 除去は、
+        fi
+        # initramfs の resume 設定と GRUB の resume= 除去は、
         # initramfs 再構築の前に実施済み。
     fi
 
@@ -638,6 +699,13 @@ EOU
     done
     local ISO_PART=1
     while [[ -n "${used_parts[$ISO_PART]:-}" ]]; do ISO_PART=$((ISO_PART + 1)); done
+    local SWAP_PART=0
+    if ((recreate_swap_part == 1)); then
+        SWAP_PART=1
+        while [[ -n "${used_parts[$SWAP_PART]:-}" || $SWAP_PART -eq $ISO_PART ]]; do
+            SWAP_PART=$((SWAP_PART + 1))
+        done
+    fi
     cat > "$JOB_FILE.tmp" <<EOF
 VERSION=1
 ATTEMPTS=0
@@ -664,6 +732,11 @@ ISO_PART=$ISO_PART
 ISO_START=$ISO_START
 ISO_SECTORS=$ISO_SECTORS
 SWAPFILE_BYTES=$SWAPFILE_BYTES
+SWAP_PART=$SWAP_PART
+SWAP_START=$SWAP_START
+SWAP_SECTORS=$SWAP_SECTORS
+SWAP_UUID=$TRAILING_SWAP_UUID
+SWAP_LABEL=$TRAILING_SWAP_LABEL
 ISO_LABEL=$ISO_LABEL
 ISO_MOUNT=$ISO_MOUNT
 EOF
@@ -684,6 +757,9 @@ EOF
     echo "  3. /etc/fstab へ登録し、job を削除"
     if ((SWAPFILE_BYTES > 0)); then
         echo "再起動後に debian-isopart-swapfile サービスが /swapfile ($(human $SWAPFILE_BYTES)) を作成して swap を有効化します。"
+    fi
+    if ((recreate_swap_part == 1)); then
+        echo "再起動時に ISO パーティションの後ろへ swap パーティション ($(human $((SWAP_SECTORS * SECTOR_SIZE)))) を作り直します。"
     fi
     echo "再起動してください。途中で電源を切らないでください。"
     echo "中止したい場合は再起動前に: sudo ./reserve.sh --cancel"
