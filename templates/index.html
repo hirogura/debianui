@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">debian-UI<span class="logo-version">v.6.10.3</span></span>
+        <span class="logo-text">debian-UI<span class="logo-version">v.6.10.4</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -1012,6 +1012,21 @@
         <div id="empty-keyring-status" class="status-msg"></div>
         <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
           <button class="btn btn-primary" id="btn-empty-keyring-create" onclick="createEmptyKeyring()">作成する</button>
+        </div>
+        <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;border-top:1px solid var(--border);margin-top:0.75rem;">
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span style="font-weight:600;">起動ログを表示する</span>
+              <span id="boot-log-badge"><span class="badge badge-other">確認中...</span></span>
+            </div>
+            <div class="muted" style="font-size:0.78rem;">GRUB のカーネルパラメータから quiet / splash を外し、起動時にカーネルと systemd のログをそのまま表示します (Esc 不要)。resume=UUID=... など他のパラメータは保持します。無効に戻すと quiet splash が付きます。反映は次回起動からです。</div>
+            <div class="muted" id="boot-log-detail" style="font-size:0.78rem;"></div>
+          </div>
+        </div>
+        <div id="boot-log-status" class="status-msg"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-secondary" id="btn-boot-log-disable" onclick="setBootLog(false)">無効</button>
+          <button class="btn btn-primary" id="btn-boot-log-enable" onclick="setBootLog(true)">有効</button>
         </div>
       </div>
 

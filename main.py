@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.6.10.3")
+app = FastAPI(title="debian-UI", version="v.6.10.4")
 
 
 class CrossSiteGuardMiddleware:
@@ -7263,6 +7263,96 @@ async def empty_keyring_create():
         "既存のキーリングは上書きせず、デフォルト指定だけ行いました。再起動してください。"
     )
     return {"success": True, "message": message, **_empty_keyring_state()}
+
+
+# --- 設定: 起動ログを表示する (GRUB quiet splash の着脱) ---
+# GRUB_CMDLINE_LINUX_DEFAULT から quiet / splash を外すと、起動時に
+# カーネルと systemd のログがそのまま表示される (Esc 不要)。
+# resume=UUID=... など他のパラメータは保持する。
+GRUB_DEFAULT_FILE = "/etc/default/grub"
+_BOOT_LOG_TOKENS = ("quiet", "splash")
+
+
+def _grub_cmdline_default(text: str):
+    """GRUB_CMDLINE_LINUX_DEFAULT の (値, クォート文字) を返す。無ければ (None, "'")。"""
+    val = None
+    quote = "'"
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            continue
+        m = re.match(r"^GRUB_CMDLINE_LINUX_DEFAULT\s*=\s*(['\"])(.*)\1\s*$", s)
+        if m:
+            quote, val = m.group(1), m.group(2)
+    return val, quote
+
+
+def _boot_log_state() -> dict:
+    try:
+        with open(GRUB_DEFAULT_FILE, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    val, _quote = _grub_cmdline_default(text)
+    tokens = (val or "").split()
+    enabled = val is not None and not any(t in tokens for t in _BOOT_LOG_TOKENS)
+    if val is None:
+        detail = "GRUB_CMDLINE_LINUX_DEFAULT が見つかりません"
+    elif enabled:
+        detail = f"表示する (GRUB_CMDLINE_LINUX_DEFAULT={val!r})"
+    else:
+        detail = f"表示しない (quiet/splash あり: {val!r})"
+    return {"enabled": enabled, "cmdline": val, "detail": detail}
+
+
+@app.get("/api/system/boot-log")
+async def boot_log_status():
+    """起動ログ表示の状態を返す。"""
+    return _boot_log_state()
+
+
+@app.post("/api/system/boot-log")
+async def boot_log_set(req: Request):
+    """起動ログ表示の有効/無効を切り替える (update-grub まで実行)。"""
+    data = await _get_json(req)
+    enable = data.get("enable", True)
+    if isinstance(enable, str):
+        enable = enable.strip().lower() not in ("false", "0", "no", "off", "disable")
+    enable = bool(enable)
+    try:
+        with open(GRUB_DEFAULT_FILE, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError as e:
+        return {"success": False, "message": f"{GRUB_DEFAULT_FILE} を読めません: {e}",
+                **_boot_log_state()}
+    val, quote = _grub_cmdline_default(text)
+    if val is None:
+        return {"success": False,
+                "message": "GRUB_CMDLINE_LINUX_DEFAULT が見つかりません",
+                **_boot_log_state()}
+    tokens = [t for t in val.split() if t not in _BOOT_LOG_TOKENS]
+    if not enable:
+        tokens = list(_BOOT_LOG_TOKENS) + tokens
+    new_val = " ".join(tokens)
+    new_line = f"GRUB_CMDLINE_LINUX_DEFAULT={quote}{new_val}{quote}"
+    new_text = re.sub(
+        r"^GRUB_CMDLINE_LINUX_DEFAULT\s*=\s*(['\"]).*\1\s*$",
+        lambda _m: new_line, text, flags=re.M)
+    # 書き換え前にバックアップし、update-grub まで行う
+    cmd = (
+        f"{_sudo('cp -a ' + shlex.quote(GRUB_DEFAULT_FILE) + ' ' + shlex.quote(GRUB_DEFAULT_FILE + '.bak-debianui'))}"
+        f" && printf %s {shlex.quote(new_text)} | {_sudo('tee ' + shlex.quote(GRUB_DEFAULT_FILE))} >/dev/null"
+        f" && {_sudo('update-grub')}"
+    )
+    r = await run_cmd(cmd, timeout=120)
+    if r["returncode"] != 0:
+        return {"success": False,
+                "message": f"設定に失敗しました: {(r['stderr'] or r['stdout']).strip()[:500]}",
+                **_boot_log_state()}
+    message = ("起動ログを表示するようにしました。次回起動から反映されます。"
+               if enable else
+               "起動ログを表示しないようにしました (quiet splash)。次回起動から反映されます。")
+    return {"success": True, "message": message, **_boot_log_state()}
 
 
 # --- 8.7 セキュリティ設定 (SSH) ---

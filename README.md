@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.3**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.4**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.10.4 の主な変更点
+
+- 「アプリ/設定」の「設定」カードに「起動ログを表示する」を追加しました。GRUB のカーネルパラメータから quiet / splash を外して update-grub まで行い、起動時にカーネルと systemd のログをそのまま表示します (Esc 不要)。resume=UUID=... など他のパラメータは保持し、無効に戻すと quiet splash が付きます。
 
 ## v.6.10.3 の主な変更点
 

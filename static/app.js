@@ -3714,6 +3714,7 @@ async function loadAppsPage() {
   await loadNoBlank();
   await loadLidSwitch();
   await loadEmptyKeyring();
+  await loadBootLog();
   await loadBingWallpaper();
   await loadSecuritySettings();
 }
@@ -5279,6 +5280,77 @@ async function createEmptyKeyring() {
     }
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+// --- 設定: 起動ログを表示する ---
+async function loadBootLog() {
+  const badgeEl = document.getElementById('boot-log-badge');
+  const detailEl = document.getElementById('boot-log-detail');
+  const statusEl = document.getElementById('boot-log-status');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  if (statusEl) { statusEl.className = 'status-msg'; statusEl.textContent = ''; }
+  try {
+    const resp = await fetch('/api/system/boot-log');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderBootLog(data);
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `状態取得エラー: ${e.message}`;
+    }
+  }
+}
+
+function renderBootLog(data) {
+  const badgeEl = document.getElementById('boot-log-badge');
+  const detailEl = document.getElementById('boot-log-detail');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = data.enabled
+    ? '<span class="badge badge-active">表示する</span>'
+    : '<span class="badge badge-other">表示しない</span>';
+  if (detailEl) detailEl.textContent = data.detail || '';
+}
+
+async function setBootLog(enable) {
+  const statusEl = document.getElementById('boot-log-status');
+  const btnEnable = document.getElementById('btn-boot-log-enable');
+  const btnDisable = document.getElementById('btn-boot-log-disable');
+  if (!confirm(enable
+    ? '起動ログを表示するようにしますか？\n\nGRUB の quiet / splash を外して update-grub を実行します。反映は次回起動からです。'
+    : '起動ログを表示しないように戻しますか？\n\nGRUB に quiet splash を付けて update-grub を実行します。反映は次回起動からです。')) return;
+  if (btnEnable) btnEnable.disabled = true;
+  if (btnDisable) btnDisable.disabled = true;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> 設定中 (update-grub)...';
+  }
+  try {
+    const resp = await fetch('/api/system/boot-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || '';
+    }
+    renderBootLog(data);
+    showStatus(data.message || '設定しました', data.success ? 'success' : 'error');
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+  } finally {
+    if (btnEnable) btnEnable.disabled = false;
+    if (btnDisable) btnDisable.disabled = false;
   }
 }
 
