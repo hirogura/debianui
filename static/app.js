@@ -3703,6 +3703,7 @@ async function loadAppsPage() {
   await loadSpeedtestStatus();
   await loadNoBlank();
   await loadLidSwitch();
+  await loadEmptyKeyring();
   await loadBingWallpaper();
   await loadSecuritySettings();
 }
@@ -4196,6 +4197,162 @@ async function installDesktopEnvironment() {
   const b64 = btoa(unescape(encodeURIComponent(script)));
   const cmd = `printf '%s' '${b64}' | base64 -d > /tmp/debianui-desktop-install.sh && bash /tmp/debianui-desktop-install.sh; rm -f /tmp/debianui-desktop-install.sh`;
   sendToTerminal(cmd, 'ターミナルでデスクトップ環境のインストールを開始します');
+  setTimeout(() => { if (btn) btn.disabled = false; }, 3000);
+}
+
+// --- Debian-Xfceでインストールした場合 (日本語入力ほか) ---
+// 参考: hirogura.com/post/80137#hg-toc-2「日本語入力」
+function buildDebianXfceSetupScript() {
+  const lines = [
+    '#!/bin/bash',
+    'set -u',
+    'overall=0',
+    'if [ "$(id -u)" -eq 0 ]; then echo "[中止] 一般ユーザーで実行してください (root では実行しません)"; exit 1; fi',
+    'step() { echo ""; echo "----- $1 -----"; }',
+    'run() { "$@"; rc=$?; if [ $rc -ne 0 ]; then echo "[失敗] exit=$rc: $*"; overall=1; fi; return $rc; }',
+    'echo "=== debian-UI Debian-Xfce セットアップ開始: $(date) ==="',
+    '',
+    'step "パッケージリスト更新"',
+    'run sudo apt-get update',
+    '',
+    'step "日本語フォント / fcitx5 (Mozc) / キーボード設定のインストール"',
+    'run sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-core fcitx5 fcitx5-mozc fcitx5-config-qt im-config keyboard-configuration console-setup',
+    '',
+    'step "日本語キーボード (jp106 / jp) の設定"',
+    "printf 'XKBMODEL=\"jp106\"\\nXKBLAYOUT=\"jp\"\\nXKBVARIANT=\"\"\\nXKBOPTIONS=\"\"\\nBACKSPACE=\"guess\"\\n' | sudo tee /etc/default/keyboard >/dev/null",
+    'run sudo setupcon --save-only',
+    'run sudo update-initramfs -u',
+    'run sudo udevadm trigger --subsystem-match=input --action=change',
+    'if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v xfconf-query >/dev/null 2>&1; then xfconf-query -c keyboard-layout -p /Default/XkbDisable -n -t bool -s true || true; fi',
+    '',
+    'step "日本語入力を既定にする (fcitx5 / Mozc)"',
+    'im-config -n fcitx5 || true',
+    'pkill -x fcitx5 || true',
+    'run mkdir -p "$HOME/.config/fcitx5/conf"',
+    "cat > \"$HOME/.config/fcitx5/profile\" <<'FCITX5_PROFILE_EOF'",
+    '[Groups/0]',
+    'Name=Default',
+    'Default Layout=jp',
+    'DefaultIM=mozc',
+    '',
+    '[Groups/0/Items/0]',
+    'Name=keyboard-jp',
+    'Layout=',
+    '',
+    '[Groups/0/Items/1]',
+    'Name=mozc',
+    'Layout=',
+    '',
+    '[GroupOrder]',
+    '0=Default',
+    'FCITX5_PROFILE_EOF',
+    'if grep -q "^UseOnTheSpot=" "$HOME/.config/fcitx5/conf/xim.conf" 2>/dev/null; then sed -i "s/^UseOnTheSpot=.*/UseOnTheSpot=True/" "$HOME/.config/fcitx5/conf/xim.conf"; else echo "UseOnTheSpot=True" >> "$HOME/.config/fcitx5/conf/xim.conf"; fi',
+    '',
+    'step "フォント描画を Ubuntu 並みに調整 (fontconfig)"',
+    'run mkdir -p "$HOME/.config/fontconfig"',
+    'if [ -f "$HOME/.config/fontconfig/fonts.conf" ]; then echo "[SKIP] ~/.config/fontconfig/fonts.conf が既にあるため上書きしません"; else cat > "$HOME/.config/fontconfig/fonts.conf" <<\'FONTCONFIG_EOF\'',
+    '<?xml version="1.0"?>',
+    '<!DOCTYPE fontconfig SYSTEM "fonts.dtd">',
+    '<fontconfig>',
+    '  <!-- Ubuntu並みの見た目にするための調整 (debian-UI) -->',
+    '  <match target="pattern">',
+    '    <edit name="rgba" mode="assign"><const>rgb</const></edit>',
+    '    <edit name="hinting" mode="assign"><bool>true</bool></edit>',
+    '    <edit name="hintstyle" mode="assign"><const>hintnone</const></edit>',
+    '    <edit name="antialias" mode="assign"><bool>true</bool></edit>',
+    '    <edit name="lcdfilter" mode="assign"><const>lcddefault</const></edit>',
+    '  </match>',
+    '  <alias>',
+    '    <family>sans-serif</family>',
+    '    <prefer>',
+    '      <family>Noto Sans</family>',
+    '      <family>Noto Sans CJK JP</family>',
+    '    </prefer>',
+    '  </alias>',
+    '  <alias>',
+    '    <family>serif</family>',
+    '    <prefer>',
+    '      <family>Noto Serif</family>',
+    '      <family>Noto Serif CJK JP</family>',
+    '    </prefer>',
+    '  </alias>',
+    '  <alias>',
+    '    <family>monospace</family>',
+    '    <prefer>',
+    '      <family>Noto Sans Mono</family>',
+    '      <family>Noto Sans Mono CJK JP</family>',
+    '    </prefer>',
+    '  </alias>',
+    '</fontconfig>',
+    'FONTCONFIG_EOF',
+    'fi',
+    'fc-cache -f >/dev/null 2>&1 || true',
+    '',
+    'step "GRUB 待機時間 1 秒"',
+    "if sudo grep -q '^GRUB_TIMEOUT=' /etc/default/grub 2>/dev/null; then sudo sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=1/' /etc/default/grub; else echo 'GRUB_TIMEOUT=1' | sudo tee -a /etc/default/grub >/dev/null; fi",
+    'run sudo update-grub',
+    '',
+    'step "キーリング (gnome-keyring / seahorse)"',
+    'run sudo apt-get install -y gnome-keyring seahorse',
+    '',
+    'step "音量プラグイン (xfce4-pulseaudio-plugin / pavucontrol / pipewire-audio)"',
+    'run sudo apt-get install -y xfce4-pulseaudio-plugin pavucontrol pipewire-audio',
+    'if [ -n "${DISPLAY:-}" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then',
+    '  if xfconf-query -c xfce4-panel -p /plugins -l -v 2>/dev/null | grep -q "[[:space:]]pulseaudio$"; then',
+    '    echo "[SKIP] pulseaudio プラグインは追加済みです"',
+    '  else',
+    '    max_id="$(xfconf-query -c xfce4-panel -p /plugins -l 2>/dev/null | sed -n \'s|^/plugins/plugin-\\([0-9][0-9]*\\)$|\\1|p\' | sort -n | tail -n 1)"',
+    '    new_id=$(( ${max_id:-0} + 1 ))',
+    '    ids=()',
+    '    while IFS= read -r line; do case "$line" in \'\'|*[!0-9]*) ;; *) ids+=("$line") ;; esac; done <<EOF_IDS',
+    '$(xfconf-query -c xfce4-panel -p /panels/panel-1/plugin-ids 2>/dev/null)',
+    'EOF_IDS',
+    '    if [ "${#ids[@]}" -eq 0 ]; then',
+    '      echo "[失敗] パネル1のプラグイン構成を取得できませんでした"; overall=1',
+    '    else',
+    '      new_ids=(); inserted=0',
+    '      for id in "${ids[@]}"; do',
+    '        if [ $inserted -eq 0 ] && [ "$(xfconf-query -c xfce4-panel -p "/plugins/plugin-$id" 2>/dev/null)" = "clock" ]; then new_ids+=("$new_id"); inserted=1; fi',
+    '        new_ids+=("$id")',
+    '      done',
+    '      if [ $inserted -eq 0 ]; then new_ids+=("$new_id"); fi',
+    '      run xfconf-query -c xfce4-panel -p "/plugins/plugin-$new_id" -n -t string -s pulseaudio',
+    '      args=(); for id in "${new_ids[@]}"; do args+=(-t int -s "$id"); done',
+    '      run xfconf-query -c xfce4-panel -p /panels/panel-1/plugin-ids --force-array "${args[@]}"',
+    '      xfce4-panel -r || true',
+    '    fi',
+    '  fi',
+    'else',
+    '  echo "[案内] Xfce にログインしていないためパネルへの追加は行いません。ログイン後にもう一度実行してください"',
+    'fi',
+    '',
+    'step "ターミナルの貼り付け確認を無効化"',
+    'if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v xfconf-query >/dev/null 2>&1; then xfconf-query -c xfce4-terminal -p /misc-show-unsafe-paste-dialog -n -t bool -s false || true; fi',
+    '',
+    'echo ""',
+    'if [ $overall -eq 0 ]; then',
+    '  echo "=== 完了しました。再起動してください: sudo reboot ==="',
+    'else',
+    '  echo "=== 一部失敗しました (上のログを確認してください) ==="',
+    'fi',
+    'exit $overall',
+  ];
+  return lines.join('\n');
+}
+
+async function installDebianXfceSetup() {
+  const statusEl = document.getElementById('debian-xfce-status');
+  const btn = document.getElementById('btn-debian-xfce-setup');
+  if (!confirm('Debian-Xfce 向けセットアップを実行しますか？\n\n・日本語入力 (fcitx5 / Mozc・日本語キーボード・インライン入力)\n・フォント描画調整、GRUB 待機時間 1 秒\n・gnome-keyring / seahorse、音量プラグイン (パネル1へ追加)\n・ターミナルの貼り付け確認無効化\n\nターミナルに移行して実行します。完了後は手動で再起動してください。')) return;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.textContent = 'ターミナルに移行して実行を開始します。進捗はターミナルで確認できます。';
+  }
+  if (btn) btn.disabled = true;
+  const script = buildDebianXfceSetupScript();
+  const b64 = btoa(unescape(encodeURIComponent(script)));
+  const cmd = `printf '%s' '${b64}' | base64 -d > /tmp/debianui-debian-xfce-setup.sh && bash /tmp/debianui-debian-xfce-setup.sh; rm -f /tmp/debianui-debian-xfce-setup.sh`;
+  sendToTerminal(cmd, 'ターミナルで Debian-Xfce セットアップを開始します');
   setTimeout(() => { if (btn) btn.disabled = false; }, 3000);
 }
 
@@ -5049,6 +5206,69 @@ async function setNoBlank(enable) {
   } finally {
     if (btnEnable) btnEnable.disabled = false;
     if (btnDisable) btnDisable.disabled = false;
+  }
+}
+
+// --- 設定: 空のパスワードキーリング作成 ---
+// 参考: hirogura.com/post/80137#hg-toc-3
+async function loadEmptyKeyring() {
+  const badgeEl = document.getElementById('empty-keyring-badge');
+  const detailEl = document.getElementById('empty-keyring-detail');
+  const statusEl = document.getElementById('empty-keyring-status');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  if (statusEl) { statusEl.className = 'status-msg'; statusEl.textContent = ''; }
+  try {
+    const resp = await fetch('/api/system/empty-keyring');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderEmptyKeyring(data);
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `状態取得エラー: ${e.message}`;
+    }
+  }
+}
+
+function renderEmptyKeyring(data) {
+  const badgeEl = document.getElementById('empty-keyring-badge');
+  const detailEl = document.getElementById('empty-keyring-detail');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = data.created
+    ? '<span class="badge badge-active">作成済み</span>'
+    : '<span class="badge badge-other">未作成</span>';
+  if (detailEl) detailEl.textContent = data.detail || '';
+}
+
+async function createEmptyKeyring() {
+  const statusEl = document.getElementById('empty-keyring-status');
+  const btn = document.getElementById('btn-empty-keyring-create');
+  if (!confirm('空のパスワードキーリングを作成しますか？\n\n空パスワードの「Default keyring」を作成してデフォルトに指定します。既存のキーリングは上書きせず、既存のデフォルト指定は退避します。作成後は再起動してください。')) return;
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> キーリングを作成中...';
+  }
+  try {
+    const resp = await fetch('/api/system/empty-keyring', { method: 'POST' });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || '';
+    }
+    renderEmptyKeyring(data);
+    showStatus(data.message || 'キーリングを作成しました', data.success ? 'success' : 'error');
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 

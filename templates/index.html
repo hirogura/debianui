@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">debian-UI<span class="logo-version">v.6.9.1</span></span>
+        <span class="logo-text">debian-UI<span class="logo-version">v.6.9.2</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -849,6 +849,18 @@
         <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
           <button class="btn btn-primary" id="btn-desktop-env-install" onclick="installDesktopEnvironment()">インストール</button>
         </div>
+        <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;border-top:1px solid var(--border);margin-top:0.75rem;">
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span style="font-weight:600;">Debian-Xfceでインストールした場合</span>
+            </div>
+            <div class="muted" style="font-size:0.78rem;">Debian インストーラーで Xfce を選んで導入した環境向けに、日本語入力 (fcitx5 / Mozc・日本語キーボード・インライン入力)、フォント描画調整、GRUB 待機時間 1 秒、gnome-keyring / seahorse、音量プラグイン (パネル1の時計の左へ追加)、ターミナルの貼り付け確認無効化をまとめて設定します (<a href="https://hirogura.com/post/80137#hg-toc-2" target="_blank" rel="noopener noreferrer">参考記事</a>)。実行はターミナルで行い、完了後は手動で再起動してください。</div>
+          </div>
+        </div>
+        <div id="debian-xfce-status" class="status-msg"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-primary" id="btn-debian-xfce-setup" onclick="installDebianXfceSetup()">実行する</button>
+        </div>
       </div>
 
       <h2>アプリのインストール</h2>
@@ -980,6 +992,20 @@
         <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
           <button class="btn btn-secondary" id="btn-lid-switch-disable" onclick="setLidSwitch(false)">無効</button>
           <button class="btn btn-primary" id="btn-lid-switch-enable" onclick="setLidSwitch(true)">有効</button>
+        </div>
+        <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;border-top:1px solid var(--border);margin-top:0.75rem;">
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span style="font-weight:600;">空のパスワードキーリング作成</span>
+              <span id="empty-keyring-badge"><span class="badge badge-other">確認中...</span></span>
+            </div>
+            <div class="muted" style="font-size:0.78rem;">空パスワードのキーリング (Default keyring) を作成してデフォルトに指定します。自動ログイン環境でログインキーリングのパスワード入力を求められなくなります (<a href="https://hirogura.com/post/80137#hg-toc-3" target="_blank" rel="noopener noreferrer">参考記事</a>)。既存のキーリングは上書きしません。作成後は再起動してください。</div>
+            <div class="muted" id="empty-keyring-detail" style="font-size:0.78rem;"></div>
+          </div>
+        </div>
+        <div id="empty-keyring-status" class="status-msg"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-primary" id="btn-empty-keyring-create" onclick="createEmptyKeyring()">作成する</button>
         </div>
       </div>
 

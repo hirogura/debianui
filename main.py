@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.6.9.1")
+app = FastAPI(title="debian-UI", version="v.6.9.2")
 
 
 class CrossSiteGuardMiddleware:
@@ -4249,6 +4249,26 @@ SHORTCUT_DEFS: dict[str, dict] = {
     "libreoffice-writer": {"label": "LibreOffice Writer", "candidates": ["libreoffice-writer.desktop", "org.libreoffice.writer.desktop"]},
     "libreoffice-impress": {"label": "LibreOffice Impress", "candidates": ["libreoffice-impress.desktop", "org.libreoffice.impress.desktop"]},
     "vlc": {"label": "VLC", "candidates": ["vlc.desktop"]},
+    # 電源ショートカットはコピー元が無いため .desktop を生成する
+    # (参考: hirogura.com/post/80137#hg-toc-9)
+    "shutdown": {
+        "label": "シャットダウン", "candidates": [], "filename": "shutdown.desktop",
+        "content": "[Desktop Entry]\nType=Application\nName=シャットダウン\n"
+                   "Comment=システムのシャットダウン\nExec=xfce4-session-logout --halt\n"
+                   "Icon=org.xfce.panel.actions\nTerminal=false\nCategories=System;\n",
+    },
+    "reboot": {
+        "label": "再起動", "candidates": [], "filename": "reboot.desktop",
+        "content": "[Desktop Entry]\nType=Application\nName=再起動\n"
+                   "Comment=システムの再起動\nExec=xfce4-session-logout --reboot\n"
+                   "Icon=edit-undo\nTerminal=false\nCategories=System;\n",
+    },
+    "suspend": {
+        "label": "サスペンド", "candidates": [], "filename": "suspend.desktop",
+        "content": "[Desktop Entry]\nType=Application\nName=サスペンド\n"
+                   "Comment=システムのサスペンド\nExec=xfce4-session-logout --suspend\n"
+                   "Icon=go-first-rtl\nTerminal=false\nCategories=System;\n",
+    },
 }
 
 SHORTCUT_APPDIRS = [
@@ -4324,6 +4344,40 @@ def _find_desktop_source(candidates: list[str], home: str) -> str | None:
     return fallback
 
 
+def _shortcut_generated_content(spec: dict) -> str:
+    """生成型ショートカット (電源系) の .desktop 内容。コピー型は空文字。"""
+    return spec.get("content") or ""
+
+
+def _shortcut_source_found(spec: dict, home: str) -> tuple[bool, str]:
+    """ショートカットの作成可否とコピー元パスを返す。
+
+    生成型は xfce4-session-logout があれば作成可能 (コピー元は無し)。
+    """
+    if _shortcut_generated_content(spec):
+        import shutil as _shutil
+        return bool(_shutil.which("xfce4-session-logout")), ""
+    src = _find_desktop_source(spec["candidates"], home)
+    return bool(src), src or ""
+
+
+def _shortcut_dest_name(key: str, spec: dict, src: str) -> str:
+    return spec.get("filename") or (os.path.basename(src) if src else f"{key}.desktop")
+
+
+def _write_shortcut_file(spec: dict, src: str, dest: str, username: str) -> None:
+    """ショートカットを dest へ配置する (生成型は内容を書き、コピー型はコピー)。"""
+    content = _shortcut_generated_content(spec)
+    if content:
+        with open(dest, "w", encoding="utf-8") as fp:
+            fp.write(content)
+    else:
+        import shutil as _shutil
+        _shutil.copyfile(src, dest)
+    os.chmod(dest, 0o755)
+    _chown_user(dest, username)
+
+
 def _chown_user(path: str, username: str) -> None:
     try:
         pw = pwd.getpwnam(username)
@@ -4342,13 +4396,14 @@ async def apps_shortcuts_list():
         raise HTTPException(status_code=500, detail=f"デスクトップディレクトリを取得できませんでした: {e}")
     items = []
     for key, spec in SHORTCUT_DEFS.items():
-        src_path = await asyncio.to_thread(_find_desktop_source, spec["candidates"], home)
-        dest = os.path.join(desktop_dir, os.path.basename(src_path)) if src_path else ""
+        source_found, src_path = await asyncio.to_thread(
+            _shortcut_source_found, spec, home)
+        dest = os.path.join(desktop_dir, _shortcut_dest_name(key, spec, src_path))
         items.append({
             "key": key,
             "label": spec["label"],
-            "source_found": bool(src_path),
-            "created": bool(dest) and os.path.isfile(dest),
+            "source_found": source_found,
+            "created": os.path.isfile(dest),
             "dest": dest,
         })
     return {"desktop_dir": desktop_dir, "shortcuts": items}
@@ -4373,17 +4428,15 @@ async def apps_shortcuts_create(req: Request):
     for key in dict.fromkeys(clean):
         spec = SHORTCUT_DEFS[key]
         try:
-            src = await asyncio.to_thread(_find_desktop_source, spec["candidates"], home)
-            if not src:
+            source_found, src = await asyncio.to_thread(
+                _shortcut_source_found, spec, home)
+            if not source_found:
                 results[key] = {"success": False, "message": ".desktop ファイルが見つかりません (アプリ未インストールの可能性)"}
                 continue
-            dest = os.path.join(desktop_dir, os.path.basename(src))
+            dest = os.path.join(desktop_dir, _shortcut_dest_name(key, spec, src))
 
             def _copy() -> None:
-                import shutil as _shutil
-                _shutil.copyfile(src, dest)
-                os.chmod(dest, 0o755)
-                _chown_user(dest, username)
+                _write_shortcut_file(spec, src, dest, username)
 
             def _mark_trusted() -> None:
                 # GNOME (desktop-icons-ng) は metadata::trusted が無いと
@@ -4400,18 +4453,24 @@ async def apps_shortcuts_create(req: Request):
                         f"XDG_RUNTIME_DIR={runtime}",
                         f"DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus",
                     )
-                    if IS_ROOT:
-                        subprocess.run(
-                            ["sudo", "-u", username, "env", *env_vars,
-                             "gio", "set", dest, "metadata::trusted", "true"],
-                            capture_output=True, text=True, timeout=60,
-                        )
-                    else:
-                        subprocess.run(
-                            ["env", *env_vars, "gio", "set", dest,
-                             "metadata::trusted", "true"],
-                            capture_output=True, text=True, timeout=60,
-                        )
+                    # Xfce は metadata::xfce-exe-checksum (ファイルの SHA-256) が
+                    # 無いと信頼確認ダイアログを出すため、あわせて設定する。
+                    import hashlib as _hashlib
+                    with open(dest, "rb") as _fp:
+                        checksum = _hashlib.sha256(_fp.read()).hexdigest()
+                    for attr, value in (("metadata::trusted", "true"),
+                                        ("metadata::xfce-exe-checksum", checksum)):
+                        if IS_ROOT:
+                            subprocess.run(
+                                ["sudo", "-u", username, "env", *env_vars,
+                                 "gio", "set", dest, attr, value],
+                                capture_output=True, text=True, timeout=60,
+                            )
+                        else:
+                            subprocess.run(
+                                ["env", *env_vars, "gio", "set", dest, attr, value],
+                                capture_output=True, text=True, timeout=60,
+                            )
                 except Exception:
                     pass
 
@@ -4509,14 +4568,21 @@ async def apps_panel2_list():
         _desktop_exec_line(f) for f in launcher_files if os.path.isfile(f)}
     items = []
     for key, spec in SHORTCUT_DEFS.items():
-        src_path = await asyncio.to_thread(_find_desktop_source, spec["candidates"], home)
+        source_found, src_path = await asyncio.to_thread(
+            _shortcut_source_found, spec, home)
+        content = _shortcut_generated_content(spec)
+        content_exec = ""
+        for line in content.splitlines():
+            if line.startswith("Exec="):
+                content_exec = line.strip()
         added = f"{key}.desktop" in launcher_names or (
             bool(src_path) and _desktop_exec_line(src_path) in launcher_execs
-            and _desktop_exec_line(src_path) != "")
+            and _desktop_exec_line(src_path) != "") or (
+            bool(content_exec) and content_exec in launcher_execs)
         items.append({
             "key": key,
             "label": spec["label"],
-            "source_found": bool(src_path),
+            "source_found": source_found,
             "created": added,
         })
     return {"panel2_exists": bool(cfg["plugin_ids"]), "shortcuts": items}
@@ -4541,8 +4607,9 @@ async def apps_panel2_add(req: Request):
     def _add_one(key: str) -> dict:
         if not cfg["plugin_ids"]:
             return {"success": False, "message": "パネル2が見つかりません (Xfceパネル設定を確認してください)"}
-        src = _find_desktop_source(SHORTCUT_DEFS[key]["candidates"], home)
-        if not src:
+        spec = SHORTCUT_DEFS[key]
+        source_found, src = _shortcut_source_found(spec, home)
+        if not source_found:
             return {"success": False, "message": ".desktop ファイルが見つかりません (アプリ未インストールの可能性)"}
         launcher_files = _panel2_launcher_files(home, cfg)
         if f"{key}.desktop" in {os.path.basename(f) for f in launcher_files}:
@@ -4552,10 +4619,7 @@ async def apps_panel2_add(req: Request):
         os.makedirs(launcher_dir, exist_ok=True)
         _chown_user(launcher_dir, username)
         dest = os.path.join(launcher_dir, f"{key}.desktop")
-        import shutil as _shutil
-        _shutil.copyfile(src, dest)
-        os.chmod(dest, 0o755)
-        _chown_user(dest, username)
+        _write_shortcut_file(spec, src, dest, username)
         # xfconf 経由で登録する (稼働中のパネルに即時反映させるため)
         r = _run_as_user_session(username, [
             "xfconf-query", "-c", "xfce4-panel",
@@ -7113,6 +7177,93 @@ async def no_blank_set(req: Request):
     return {"success": True,
             "message": "無効にしました。画面のブランクは通常通り動作します。",
             **await _no_blank_state()}
+
+
+# --- 設定: 空のパスワードキーリング作成 ---
+# 参考: hirogura.com/post/80137#hg-toc-3
+# 空パスワードの Default keyring を作成してデフォルトに指定する。
+# 既存のキーリングは上書きせず、既存の default 指定は default.bak へ退避する。
+def _empty_keyring_state() -> dict:
+    username, home, _shell = get_primary_user()
+    keyrings_dir = os.path.join(home, ".local", "share", "keyrings")
+    keyring_path = os.path.join(keyrings_dir, "Default_keyring.keyring")
+    default_path = os.path.join(keyrings_dir, "default")
+    default_value = ""
+    try:
+        with open(default_path, encoding="utf-8", errors="replace") as fp:
+            default_value = fp.read().strip()
+    except OSError:
+        pass
+    exists = os.path.isfile(keyring_path)
+    created = exists and default_value == "Default_keyring"
+    if created:
+        detail = "作成済み (Default keyring がデフォルトに指定されています)"
+    elif exists:
+        detail = f"キーリングはありますが、デフォルト指定は {default_value or '未設定'} です"
+    else:
+        detail = "未作成 (自動ログイン環境でキーリングのパスワード入力を求められる場合があります)"
+    return {
+        "created": created,
+        "keyring_exists": exists,
+        "default": default_value,
+        "detail": detail,
+        "keyrings_dir": keyrings_dir,
+    }
+
+
+@app.get("/api/system/empty-keyring")
+async def empty_keyring_status():
+    """空のパスワードキーリングの作成状態を返す。"""
+    return _empty_keyring_state()
+
+
+@app.post("/api/system/empty-keyring")
+async def empty_keyring_create():
+    """空パスワードの Default keyring を作成してデフォルトに指定する。"""
+    import shutil as _shutil
+    import time as _time
+    username, home, _shell = get_primary_user()
+    keyrings_dir = os.path.join(home, ".local", "share", "keyrings")
+    keyring_path = os.path.join(keyrings_dir, "Default_keyring.keyring")
+    default_path = os.path.join(keyrings_dir, "default")
+    try:
+        os.makedirs(keyrings_dir, exist_ok=True)
+        os.chmod(keyrings_dir, 0o700)
+        _chown_user(keyrings_dir, username)
+        created_file = False
+        if not os.path.isfile(keyring_path):
+            content = (
+                "[keyring]\n"
+                "display-name=Default keyring\n"
+                f"ctime={int(_time.time())}\n"
+                "mtime=0\n"
+                "lock-on-idle=false\n"
+                "lock-after=false\n"
+            )
+            with open(keyring_path, "w", encoding="utf-8") as fp:
+                fp.write(content)
+            os.chmod(keyring_path, 0o600)
+            _chown_user(keyring_path, username)
+            created_file = True
+        # 既存の default 指定を退避してから Default_keyring を指定する
+        # (既存の default.bak は上書きしない)
+        if os.path.isfile(default_path) and not os.path.isfile(default_path + ".bak"):
+            _shutil.copyfile(default_path, default_path + ".bak")
+            os.chmod(default_path + ".bak", 0o600)
+            _chown_user(default_path + ".bak", username)
+        with open(default_path, "w", encoding="utf-8") as fp:
+            fp.write("Default_keyring")
+        os.chmod(default_path, 0o600)
+        _chown_user(default_path, username)
+    except OSError as e:
+        return {"success": False, "message": f"キーリング作成に失敗しました: {e}",
+                **_empty_keyring_state()}
+    message = (
+        "空のパスワードキーリングを作成してデフォルトに指定しました。再起動してください。"
+        if created_file else
+        "既存のキーリングは上書きせず、デフォルト指定だけ行いました。再起動してください。"
+    )
+    return {"success": True, "message": message, **_empty_keyring_state()}
 
 
 # --- 8.7 セキュリティ設定 (SSH) ---
