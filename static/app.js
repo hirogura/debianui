@@ -3715,6 +3715,8 @@ async function loadAppsPage() {
   await loadLidSwitch();
   await loadEmptyKeyring();
   await loadBootLog();
+  await loadSuspendLock();
+  await loadLidSuspend();
   await loadBingWallpaper();
   await loadSecuritySettings();
 }
@@ -5352,6 +5354,101 @@ async function setBootLog(enable) {
     if (btnEnable) btnEnable.disabled = false;
     if (btnDisable) btnDisable.disabled = false;
   }
+}
+
+
+// --- 設定: スタンバイ復帰時にロックしない / 画面を閉じたらサスペンド ---
+async function loadToggleSetting(prefix, url, onLabel, offLabel) {
+  const badgeEl = document.getElementById(`${prefix}-badge`);
+  const detailEl = document.getElementById(`${prefix}-detail`);
+  const statusEl = document.getElementById(`${prefix}-status`);
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  if (statusEl) { statusEl.className = 'status-msg'; statusEl.textContent = ''; }
+  try {
+    const resp = await fetch(url);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderToggleSetting(prefix, data, onLabel, offLabel);
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `状態取得エラー: ${e.message}`;
+    }
+  }
+}
+
+function renderToggleSetting(prefix, data, onLabel, offLabel) {
+  const badgeEl = document.getElementById(`${prefix}-badge`);
+  const detailEl = document.getElementById(`${prefix}-detail`);
+  if (!badgeEl) return;
+  badgeEl.innerHTML = data.enabled
+    ? `<span class="badge badge-active">${onLabel}</span>`
+    : `<span class="badge badge-other">${offLabel}</span>`;
+  if (detailEl) detailEl.textContent = data.detail || '';
+}
+
+async function setToggleSetting(prefix, url, enable, confirmText, onLabel, offLabel) {
+  const statusEl = document.getElementById(`${prefix}-status`);
+  const btnEnable = document.getElementById(`btn-${prefix}-enable`);
+  const btnDisable = document.getElementById(`btn-${prefix}-disable`);
+  if (!confirm(confirmText)) return;
+  if (btnEnable) btnEnable.disabled = true;
+  if (btnDisable) btnDisable.disabled = true;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> 設定中...';
+  }
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || '';
+    }
+    renderToggleSetting(prefix, data, onLabel, offLabel);
+    showStatus(data.message || '設定しました', data.success ? 'success' : 'error');
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+  } finally {
+    if (btnEnable) btnEnable.disabled = false;
+    if (btnDisable) btnDisable.disabled = false;
+  }
+}
+
+function loadSuspendLock() {
+  return loadToggleSetting('suspend-lock', '/api/system/suspend-lock', 'ロックしない', 'ロックする');
+}
+
+function setSuspendLock(enable) {
+  return setToggleSetting('suspend-lock', '/api/system/suspend-lock', enable,
+    enable
+      ? 'スタンバイ復帰時にロックしないようにしますか？\n\nlight-locker の自動起動に --no-lock-on-suspend を付けます。反映は次回ログインからです。'
+      : 'スタンバイ復帰時にロックするように戻しますか？',
+    'ロックしない', 'ロックする');
+}
+
+function loadLidSuspend() {
+  return loadToggleSetting('lid-suspend', '/api/system/lid-suspend', 'サスペンドする', 'しない');
+}
+
+async function setLidSuspend(enable) {
+  await setToggleSetting('lid-suspend', '/api/system/lid-suspend', enable,
+    enable
+      ? '画面を閉じたらサスペンドするようにしますか？\n\nXfce 電源管理と systemd-logind の両方に設定します。「画面を閉じてもスリープしない」は無効になります。'
+      : '画面を閉じたらサスペンドする設定を無効にしますか？',
+    'サスペンドする', 'しない');
+  loadLidSwitch();
 }
 
 // --- debian-UI Fleet (一括管理) ---

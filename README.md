@@ -1,6 +1,12 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.4**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.5**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.10.5 の主な変更点
+
+- 「アプリ/設定」の「設定」カードに「スタンバイ復帰時にロックしない」を追加しました。light-locker の自動起動に `--no-lock-on-suspend` を付けます (反映は次回ログインから)。
+- 同じく「画面を閉じたらサスペンド」を追加しました。Xfce 電源管理の lid-action を AC 接続時・バッテリー時の両方でサスペンドにし、systemd-logind 側にも drop-in で明示します。「画面を閉じてもスリープしない」とは排他で、有効化するとそちらは無効になります。
+- 「デスクトップショートカット」に「アップデート」を追加しました。押すとターミナルで `sudo apt update && sudo apt upgrade -y` を実行し、完了後は Enter で閉じます。
 
 ## v.6.10.4 の主な変更点
 

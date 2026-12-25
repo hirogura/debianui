@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.6.10.4")
+app = FastAPI(title="debian-UI", version="v.6.10.5")
 
 
 class CrossSiteGuardMiddleware:
@@ -4268,6 +4268,15 @@ SHORTCUT_DEFS: dict[str, dict] = {
                    "Comment=システムのサスペンド\nExec=xfce4-session-logout --suspend\n"
                    "Icon=go-first-rtl\nTerminal=false\nCategories=System;\n",
     },
+    "update": {
+        "label": "アップデート", "candidates": [], "filename": "update.desktop",
+        "requires": "apt",
+        "content": "[Desktop Entry]\nType=Application\nName=アップデート\n"
+                   "Comment=sudo apt update && sudo apt upgrade -y\n"
+                   "Exec=bash -c \"sudo apt update && sudo apt upgrade -y; echo; "
+                   "echo '完了しました。Enterキーで閉じます。'; read\"\n"
+                   "Icon=system-software-update\nTerminal=true\nCategories=System;\n",
+    },
 }
 
 SHORTCUT_APPDIRS = [
@@ -4355,7 +4364,7 @@ def _shortcut_source_found(spec: dict, home: str) -> tuple[bool, str]:
     """
     if _shortcut_generated_content(spec):
         import shutil as _shutil
-        return bool(_shutil.which("xfce4-session-logout")), ""
+        return bool(_shutil.which(spec.get("requires") or "xfce4-session-logout")), ""
     src = _find_desktop_source(spec["candidates"], home)
     return bool(src), src or ""
 
@@ -7353,6 +7362,176 @@ async def boot_log_set(req: Request):
                if enable else
                "起動ログを表示しないようにしました (quiet splash)。次回起動から反映されます。")
     return {"success": True, "message": message, **_boot_log_state()}
+
+
+# --- 設定: スタンバイ復帰時にロックしない (light-locker) ---
+# light-locker は既定でサスペンド時にロックする。ユーザー側 autostart の
+# Exec に --no-lock-on-suspend を付けると復帰時にロック画面へ戻らない。
+LIGHT_LOCKER_SYSTEM = "/etc/xdg/autostart/light-locker.desktop"
+
+
+def _suspend_lock_paths(home: str) -> str:
+    return os.path.join(home, ".config", "autostart", "light-locker.desktop")
+
+
+def _suspend_lock_state() -> dict:
+    username, home, _shell = get_primary_user()
+    user_file = _suspend_lock_paths(home)
+    text = ""
+    for path in (user_file, LIGHT_LOCKER_SYSTEM):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            break
+        except OSError:
+            continue
+    installed = os.path.isfile(LIGHT_LOCKER_SYSTEM) or bool(text)
+    enabled = "--no-lock-on-suspend" in text
+    if not installed:
+        detail = "light-locker が見つかりません"
+    elif enabled:
+        detail = "有効 (スタンバイ復帰時にロック画面へ戻りません)"
+    else:
+        detail = "無効 (スタンバイ復帰時にロック画面が表示されます)"
+    return {"enabled": enabled, "installed": installed, "detail": detail}
+
+
+@app.get("/api/system/suspend-lock")
+async def suspend_lock_status():
+    """スタンバイ復帰時ロック抑止の状態を返す。"""
+    return _suspend_lock_state()
+
+
+@app.post("/api/system/suspend-lock")
+async def suspend_lock_set(req: Request):
+    """スタンバイ復帰時ロック抑止の有効/無効を切り替える。"""
+    data = await _get_json(req)
+    enable = data.get("enable", True)
+    if isinstance(enable, str):
+        enable = enable.strip().lower() not in ("false", "0", "no", "off", "disable")
+    enable = bool(enable)
+    username, home, _shell = get_primary_user()
+    user_file = _suspend_lock_paths(home)
+    text = ""
+    for path in (user_file, LIGHT_LOCKER_SYSTEM):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            break
+        except OSError:
+            continue
+    if not text:
+        return {"success": False, "message": "light-locker が見つかりません",
+                **_suspend_lock_state()}
+    lines = []
+    for line in text.splitlines():
+        if line.startswith("Exec=") and "light-locker" in line:
+            line = line.replace(" --no-lock-on-suspend", "")
+            if enable:
+                line = line.rstrip() + " --no-lock-on-suspend"
+        lines.append(line)
+    if not await _no_blank_write_file(username, user_file, "\n".join(lines) + "\n"):
+        return {"success": False, "message": "autostart の書き込みに失敗しました",
+                **_suspend_lock_state()}
+    message = ("有効にしました。次回ログインからスタンバイ復帰時にロック画面へ戻りません。"
+               if enable else
+               "無効にしました。次回ログインからスタンバイ復帰時にロック画面が表示されます。")
+    return {"success": True, "message": message, **_suspend_lock_state()}
+
+
+# --- 設定: 画面を閉じたらサスペンド (Xfce電源管理 + systemd-logind) ---
+# xfce4-power-manager の lid-action (1=サスペンド) を AC/バッテリー両方に設定し、
+# logind 側にも drop-in で明示する。「蓋閉じでもスリープしない」(ignore) とは
+# 排他なので、有効化時はそちらの drop-in を取り除く。
+LID_SUSPEND_DROPIN = "/etc/systemd/logind.conf.d/lid-suspend.conf"
+LID_SUSPEND_CONTENT = (
+    "[Login]\n"
+    "HandleLidSwitch=suspend\n"
+    "HandleLidSwitchExternalPower=suspend\n"
+)
+_LID_SUSPEND_PROPS = ("lid-action-on-ac", "lid-action-on-battery")
+
+
+async def _lid_suspend_state() -> dict:
+    username, home, _shell = get_primary_user()
+    values: dict = {}
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        uid = -1
+    if uid >= 0 and os.path.isdir(f"/run/user/{uid}"):
+        for prop in _LID_SUSPEND_PROPS:
+            r = await run_cmd(_no_blank_session_cmd(
+                username, uid,
+                f"xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/{prop} 2>/dev/null"),
+                timeout=10)
+            values[prop] = (r["stdout"] or "").strip()
+    enabled = all(values.get(p) == "1" for p in _LID_SUSPEND_PROPS)
+    detail = ("有効 (画面を閉じるとサスペンドに入ります。AC/バッテリー両方)"
+              if enabled else
+              "無効 (画面を閉じてもサスペンドに入らない場合があります)")
+    return {"enabled": enabled, "values": values, "detail": detail}
+
+
+@app.get("/api/system/lid-suspend")
+async def lid_suspend_status():
+    """蓋閉じサスペンドの状態を返す。"""
+    return await _lid_suspend_state()
+
+
+@app.post("/api/system/lid-suspend")
+async def lid_suspend_set(req: Request):
+    """蓋閉じサスペンドの有効/無効を切り替える。"""
+    data = await _get_json(req)
+    enable = data.get("enable", True)
+    if isinstance(enable, str):
+        enable = enable.strip().lower() not in ("false", "0", "no", "off", "disable")
+    enable = bool(enable)
+    username, home, _shell = get_primary_user()
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return {"success": False, "message": f"ユーザー {username} が見つかりません。",
+                **await _lid_suspend_state()}
+    if enable:
+        sets = "; ".join(
+            f"xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/{p} -n -t uint -s 1"
+            for p in _LID_SUSPEND_PROPS)
+        r = await run_cmd(_no_blank_session_cmd(username, uid, sets), timeout=30)
+        if r["returncode"] != 0:
+            return {"success": False,
+                    "message": f"xfconf の設定に失敗しました: {(r['stderr'] or r['stdout']).strip()[:300]}",
+                    **await _lid_suspend_state()}
+        cmd = (
+            f"{_sudo('mkdir -p ' + shlex.quote(os.path.dirname(LID_SUSPEND_DROPIN)))}"
+            f" && printf %s {shlex.quote(LID_SUSPEND_CONTENT)} | {_sudo('tee ' + shlex.quote(LID_SUSPEND_DROPIN))} >/dev/null"
+            f" && {_sudo('rm -f ' + shlex.quote(LID_SWITCH_DROPIN))}"
+            f" && {_sudo('systemctl restart systemd-logind')}"
+        )
+        r = await run_cmd(cmd, timeout=60)
+        if r["returncode"] != 0:
+            return {"success": False,
+                    "message": f"logind の設定に失敗しました: {(r['stderr'] or r['stdout']).strip()[:300]}",
+                    **await _lid_suspend_state()}
+        return {"success": True,
+                "message": "有効にしました。画面を閉じるとサスペンドに入ります。",
+                **await _lid_suspend_state()}
+    removes = "; ".join(
+        f"xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/{p} -r 2>/dev/null; true"
+        for p in _LID_SUSPEND_PROPS)
+    await run_cmd(_no_blank_session_cmd(username, uid, removes), timeout=30)
+    cmd = (
+        f"{_sudo('rm -f ' + shlex.quote(LID_SUSPEND_DROPIN))}"
+        f" && {_sudo('systemctl restart systemd-logind')}"
+    )
+    r = await run_cmd(cmd, timeout=60)
+    if r["returncode"] != 0:
+        return {"success": False,
+                "message": f"無効化に失敗しました: {(r['stderr'] or r['stdout']).strip()[:300]}",
+                **await _lid_suspend_state()}
+    return {"success": True,
+            "message": "無効にしました。蓋閉じ動作は既定に戻ります。",
+            **await _lid_suspend_state()}
 
 
 # --- 8.7 セキュリティ設定 (SSH) ---

@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">debian-UI<span class="logo-version">v.6.10.4</span></span>
+        <span class="logo-text">debian-UI<span class="logo-version">v.6.10.5</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -1027,6 +1027,36 @@
         <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
           <button class="btn btn-secondary" id="btn-boot-log-disable" onclick="setBootLog(false)">無効</button>
           <button class="btn btn-primary" id="btn-boot-log-enable" onclick="setBootLog(true)">有効</button>
+        </div>
+        <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;border-top:1px solid var(--border);margin-top:0.75rem;">
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span style="font-weight:600;">スタンバイ復帰時にロックしない</span>
+              <span id="suspend-lock-badge"><span class="badge badge-other">確認中...</span></span>
+            </div>
+            <div class="muted" style="font-size:0.78rem;">light-locker の自動起動に --no-lock-on-suspend を付け、スタンバイ (サスペンド) から復帰したときにロック画面へ戻らないようにします。反映は次回ログインからです。</div>
+            <div class="muted" id="suspend-lock-detail" style="font-size:0.78rem;"></div>
+          </div>
+        </div>
+        <div id="suspend-lock-status" class="status-msg"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-secondary" id="btn-suspend-lock-disable" onclick="setSuspendLock(false)">無効</button>
+          <button class="btn btn-primary" id="btn-suspend-lock-enable" onclick="setSuspendLock(true)">有効</button>
+        </div>
+        <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;border-top:1px solid var(--border);margin-top:0.75rem;">
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span style="font-weight:600;">画面を閉じたらサスペンド</span>
+              <span id="lid-suspend-badge"><span class="badge badge-other">確認中...</span></span>
+            </div>
+            <div class="muted" style="font-size:0.78rem;">ノートPCの画面 (蓋) を閉じたときにサスペンドへ移行します。Xfce 電源管理の lid-action を AC 接続時・バッテリー時の両方でサスペンドにし、systemd-logind 側にも明示します。「画面を閉じてもスリープしない」とは排他で、有効化するとそちらは無効になります。</div>
+            <div class="muted" id="lid-suspend-detail" style="font-size:0.78rem;"></div>
+          </div>
+        </div>
+        <div id="lid-suspend-status" class="status-msg"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-secondary" id="btn-lid-suspend-disable" onclick="setLidSuspend(false)">無効</button>
+          <button class="btn btn-primary" id="btn-lid-suspend-enable" onclick="setLidSuspend(true)">有効</button>
         </div>
       </div>
 
