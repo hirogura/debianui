@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">debian-UI<span class="logo-version">v.6.10.5</span></span>
+        <span class="logo-text">debian-UI<span class="logo-version">v.6.10.6</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -571,6 +571,13 @@
             </button>
           </div>
           <div style="font-size:0.7rem;color:var(--text-muted);margin-top:0.3rem;">ISOファイルが置かれたパーティションを選択してください（⚠は推奨ファイルシステム外）</div>
+        </div>
+        <div class="form-group" style="margin-top:0.5rem;">
+          <label style="display:flex;align-items:flex-start;gap:0.5rem;cursor:pointer;">
+            <input type="checkbox" id="grub-iso-extract" style="margin-top:0.2rem;">
+            <span>取り出し方式にする<br>
+            <span class="muted" style="font-size:0.72rem;">カーネルとinitrdをISOの外（.debianui-boot/）へ取り出して直接読ませます。loopback経由でGRUBが「メモリ不足」になるPC向けです。</span></span>
+          </label>
         </div>
         <div id="grub-iso-list"></div>
         <div id="grub-add-status" class="status-msg"></div>

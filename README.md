@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.5**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.6.10.6**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.6.10.6 の主な変更点
+
+- 「GRUB編集」の「ISOループブートエントリー追加」に「取り出し方式にする」チェックボックスを追加しました (既定 Off)。チェックすると、カーネルと initrd を ISO と同じパーティションの `.debianui-boot/<ISO名>/` へ取り出し、loopback なしで直接読ませるエントリーを作ります。loopback 経由の読み込みで GRUB が「メモリ不足」になる PC 向けです。Debian インストーラ ISO は従来どおり hd-media 方式になります。
 
 ## v.6.10.5 の主な変更点
 

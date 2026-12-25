@@ -1654,8 +1654,9 @@ async function submitGrubAdd() {
     return;
   }
 
+  const extract = document.getElementById('grub-iso-extract')?.checked || false;
   const names = isos.map(i => i.path).join('\n');
-  if (!confirm(`以下のISOループブートエントリーを追加しますか？\n\n${names}\n\n追加後、update-grubが実行されます。`)) return;
+  if (!confirm(`以下のISO${extract ? 'ブート（取り出し方式）' : 'ループブート'}エントリーを追加しますか？\n\n${names}\n\n追加後、update-grubが実行されます。`)) return;
 
   const statusEl = document.getElementById('grub-add-status');
   const btn = document.getElementById('btn-grub-add');
@@ -1667,7 +1668,7 @@ async function submitGrubAdd() {
     const resp = await fetch('/api/grub/entries/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ device: p.name, isos }),
+      body: JSON.stringify({ device: p.name, isos, extract }),
     });
     const data = await resp.json();
     btn.disabled = false;

@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.6.10.5")
+app = FastAPI(title="debian-UI", version="v.6.10.6")
 
 
 class CrossSiteGuardMiddleware:
@@ -8541,7 +8541,8 @@ HD_MEDIA_BASE_URL = (
 
 def _build_iso_grub_entry(menu_label: str, iso_rel: str, vmlinuz: str, initrd: str,
                           boot_type: str, *, is_lvm: bool, lvm_name: str, part_uuid: str,
-                          hdmedia_vmlinuz: str = "", hdmedia_initrd: str = "") -> str:
+                          hdmedia_vmlinuz: str = "", hdmedia_initrd: str = "",
+                          extracted_vmlinuz: str = "", extracted_initrd: str = "") -> str:
     """Generate a menuentry block (same format as grub-manage.sh).
 
     For Clonezilla ISOs (boot_type='clonezilla'), adds toram and ocs_* parameters
@@ -8576,6 +8577,45 @@ def _build_iso_grub_entry(menu_label: str, iso_rel: str, vmlinuz: str, initrd: s
             f'    set isofile="{iso_rel}"\n'
             f"    linux  ($isodev){hdmedia_vmlinuz} {params}\n"
             f"    initrd ($isodev){hdmedia_initrd}\n"
+            "}\n"
+        )
+    if extracted_vmlinuz and extracted_initrd:
+        # 取り出し方式: カーネル/initrd を ISO の外へ取り出して直接読ませる。
+        # loopback 経由の読み込みで GRUB が「メモリ不足」になる PC 向け。
+        # ISO 本体は findiso / iso-scan で後段が見つける。
+        if boot_type == "clonezilla":
+            params = (
+                "boot=live union=overlay username=user config components quiet noswap noeject "
+                "nofastboot ip=frommedia locales=en_US.UTF-8 keyboard-layouts=NONE toram "
+                "ocs_lang=en_US.UTF-8 ocs_live_batch=\"yes\" ocs_final_action=reboot "
+                "findiso=$isofile"
+            )
+        elif boot_type == "casper":
+            params = "boot=casper iso-scan/filename=$isofile quiet splash ---"
+        elif boot_type == "live":
+            params = "boot=live components quiet splash findiso=$isofile"
+        else:
+            params = "iso-scan/filename=$isofile quiet splash"
+        if is_lvm:
+            return (
+                f'\nmenuentry "{menu_label} (ISO Boot)" {{\n'
+                "    insmod part_gpt\n"
+                "    insmod lvm\n"
+                "    insmod ext2\n"
+                f"    set root='(lvm/{lvm_name})'\n"
+                f'    set isofile="{iso_rel}"\n'
+                f"    linux  {extracted_vmlinuz} {params}\n"
+                f"    initrd {extracted_initrd}\n"
+                "}\n"
+            )
+        return (
+            f'\nmenuentry "{menu_label} (ISO Boot)" {{\n'
+            "    insmod part_gpt\n"
+            "    insmod ext2\n"
+            f"    search --no-floppy --fs-uuid --set=isodev {part_uuid}\n"
+            f'    set isofile="{iso_rel}"\n'
+            f"    linux  ($isodev){extracted_vmlinuz} {params}\n"
+            f"    initrd ($isodev){extracted_initrd}\n"
             "}\n"
         )
     if boot_type == "clonezilla":
@@ -8725,11 +8765,52 @@ async def _ensure_hdmedia_files(mount_point: str, iso_rel: str) -> tuple[str, st
     return f"{rel_dir}/vmlinuz", f"{rel_dir}/initrd.gz"
 
 
+
+async def _extract_iso_boot_files(mount_point: str, iso_rel: str, vmlinuz: str,
+                                  initrd: str, menu_label: str) -> tuple[str, str] | None:
+    """ISO 内のカーネル/initrd を ISO と同じパーティションへ取り出す。
+
+    配置先: <ISO のあるディレクトリ>/.debianui-boot/<ラベル>/。
+    戻り値はパーティション内パス (vmlinuz, initrd)。失敗時は None。
+    """
+    import posixpath
+    iso_dir = posixpath.dirname(iso_rel) or "/"
+    safe_label = re.sub(r"[^A-Za-z0-9._-]", "_", menu_label) or "iso"
+    rel_dir = posixpath.join(iso_dir, ".debianui-boot", safe_label)
+    dest_dir = mount_point.rstrip("/") + rel_dir
+    iso_full = mount_point.rstrip("/") + iso_rel
+    tmp = f"/mnt/_debianui_isoextract_{os.getpid()}"
+    await run_cmd(_sudo(f"mkdir -p {shlex.quote(tmp)} {shlex.quote(dest_dir)}"))
+    mounted = False
+    try:
+        mres = await run_cmd(
+            _sudo(f"mount -o loop,ro {shlex.quote(iso_full)} {shlex.quote(tmp)}"), timeout=30
+        )
+        if mres["returncode"] != 0:
+            return None
+        mounted = True
+        out = []
+        for src_rel in (vmlinuz, initrd):
+            name = posixpath.basename(src_rel)
+            src = tmp + src_rel
+            dest = f"{dest_dir}/{name}"
+            r = await run_cmd(_sudo(f"cp -f {shlex.quote(src)} {shlex.quote(dest)}"), timeout=120)
+            if r["returncode"] != 0:
+                return None
+            out.append(f"{rel_dir}/{name}")
+        return out[0], out[1]
+    finally:
+        if mounted:
+            await run_cmd(_sudo(f"umount {shlex.quote(tmp)}"), timeout=15)
+        await run_cmd(_sudo(f"rmdir {shlex.quote(tmp)} 2>/dev/null"))
+
+
 @app.post("/api/grub/entries/add")
 async def grub_entries_add(req: Request):
     """Append ISO loop boot entries to 40_custom, backup first, then update-grub."""
     data = await _get_json(req)
     name = (data.get("device") or "").strip()
+    extract = bool(data.get("extract"))
     isos = data.get("isos") or []
     if not isinstance(isos, list) or not isos:
         raise HTTPException(status_code=400, detail="isos are required")
@@ -8773,6 +8854,17 @@ async def grub_entries_add(req: Request):
         added_labels = []
         for iso_rel, vmin, ird, btype in cleaned:
             hd_vmin = hd_ird = ""
+            ex_vmin = ex_ird = ""
+            menu_label = re.sub(r"[\"\'`\\$;&|<>\n\r]", "", os.path.basename(iso_rel))
+            if menu_label.endswith(".iso"):
+                menu_label = menu_label[:-4]
+            if extract and btype != "debian-installer":
+                got_ex = await _extract_iso_boot_files(mount_point, iso_rel, vmin, ird, menu_label)
+                if not got_ex:
+                    return {"success": False,
+                            "message": f"{iso_rel} からカーネル/initrd を取り出せませんでした。"
+                                       "パーティションの空き容量を確認してください。"}
+                ex_vmin, ex_ird = got_ex
             if btype == "debian-installer":
                 got = await _ensure_hdmedia_files(mount_point, iso_rel)
                 if not got:
@@ -8780,13 +8872,11 @@ async def grub_entries_add(req: Request):
                             "message": "hd-media カーネル/initrd の取得に失敗しました。"
                                        "ネットワーク接続とパーティションの空き容量を確認してください。"}
                 hd_vmin, hd_ird = got
-            menu_label = re.sub(r"[\"\'`\\$;&|<>\n\r]", "", os.path.basename(iso_rel))
-            if menu_label.endswith(".iso"):
-                menu_label = menu_label[:-4]
             blocks.append(_build_iso_grub_entry(
                 menu_label, iso_rel, vmin, ird, btype,
                 is_lvm=is_lvm, lvm_name=lvm_name, part_uuid=part_uuid,
                 hdmedia_vmlinuz=hd_vmin, hdmedia_initrd=hd_ird,
+                extracted_vmlinuz=ex_vmin, extracted_initrd=ex_ird,
             ))
             added_labels.append(menu_label)
 
@@ -8796,7 +8886,8 @@ async def grub_entries_add(req: Request):
 
         upd = await run_cmd(_sudo("update-grub"), timeout=180)
         tail_lines = [l for l in upd["stdout"].splitlines() if l.strip()][-8:]
-        msg = f"{len(added_labels)}件のISOループブートエントリーを追加しました ({', '.join(added_labels)})\nバックアップ: {bak}"
+        kind = "取り出し方式の" if extract else ""
+        msg = f"{len(added_labels)}件の{kind}ISOブートエントリーを追加しました ({', '.join(added_labels)})\nバックアップ: {bak}"
         if upd["returncode"] == 0:
             msg += "\nupdate-grub 完了"
         else:
