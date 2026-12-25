@@ -1492,7 +1492,12 @@ function renderGrubInfo(data) {
       <tbody>
         <tr><td style="width:40%;color:var(--text-muted);">設定ファイル</td><td>${escapeHtml(data.cfg_path || '見つかりません')}</td></tr>
         <tr><td style="color:var(--text-muted);">GRUB_DEFAULT</td><td><b>${escapeHtml(s.default ?? '未設定')}</b></td></tr>
-        <tr><td style="color:var(--text-muted);">GRUB_TIMEOUT</td><td><b>${escapeHtml(s.timeout ?? '未設定')}</b> 秒</td></tr>
+        <tr><td style="color:var(--text-muted);">GRUB_TIMEOUT</td><td><b>${escapeHtml(s.timeout ?? '未設定')}</b> 秒
+          <select id="grub-timeout-select" style="margin-left:0.75rem;padding:0.25rem 0.4rem;background:var(--bg-base);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text-primary);">
+            ${grubTimeoutOptions(s.timeout)}
+          </select>
+          <button class="btn btn-sm btn-primary" id="btn-grub-timeout" onclick="changeGrubTimeout()">変更</button>
+        </td></tr>
         <tr><td style="color:var(--text-muted);">saved_entry</td><td>${escapeHtml(s.saved_entry || '（なし）')}</td></tr>
         <tr><td style="color:var(--text-muted);">next_entry</td><td>${escapeHtml(s.next_entry || '（なし）')}</td></tr>
         <tr><td style="color:var(--text-muted);">recordfail</td><td>${rfBadge}</td></tr>
@@ -1706,6 +1711,49 @@ async function deleteGrubEntry(index, name) {
   } catch (e) {
     showStatus(`エラー: ${e.message}`, 'error');
   }
+}
+
+function grubTimeoutOptions(current) {
+  const cur = parseInt(current, 10);
+  const values = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  if (!Number.isNaN(cur) && !values.includes(cur)) values.push(cur);
+  values.sort((a, b) => a - b);
+  return values.map(v =>
+    `<option value="${v}"${v === cur ? ' selected' : ''}>${v} 秒</option>`).join('');
+}
+
+async function changeGrubTimeout() {
+  const sel = document.getElementById('grub-timeout-select');
+  const btn = document.getElementById('btn-grub-timeout');
+  if (!sel) return;
+  const timeout = parseInt(sel.value, 10);
+  const statusMsg = document.getElementById('grub-status-msg');
+  if (btn) btn.disabled = true;
+  if (statusMsg) {
+    statusMsg.className = 'status-msg show info';
+    statusMsg.innerHTML = '<span class="spinner"></span> GRUB_TIMEOUT を変更中... (update-grubを実行するため数十秒かかる場合があります)';
+  }
+  try {
+    const resp = await fetch('/api/grub/timeout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ timeout }),
+    });
+    const data = await resp.json();
+    if (statusMsg) {
+      statusMsg.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusMsg.textContent = data.message;
+    }
+    showStatus(data.message, data.success ? 'success' : 'error');
+  } catch (e) {
+    if (statusMsg) {
+      statusMsg.className = 'status-msg show error';
+      statusMsg.textContent = `エラー: ${e.message}`;
+    }
+    showStatus(`エラー: ${e.message}`, 'error');
+  }
+  if (btn) btn.disabled = false;
+  loadGrub();
 }
 
 async function armNextBootMenu() {

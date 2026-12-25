@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.7.0.0")
+app = FastAPI(title="debian-UI", version="v.7.0.1")
 
 
 class CrossSiteGuardMiddleware:
@@ -9033,6 +9033,55 @@ def _grub_once_unit_content() -> str:
         "[Install]\n"
         "WantedBy=multi-user.target\n"
     )
+
+
+@app.post("/api/grub/timeout")
+async def grub_set_timeout(request: Request):
+    """GRUB_TIMEOUT を変更して update-grub を実行する。"""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    try:
+        timeout = int(data.get("timeout"))
+    except (TypeError, ValueError):
+        return {"success": False, "message": "timeout は整数で指定してください"}
+    if not 0 <= timeout <= 30:
+        return {"success": False, "message": "timeout は 0〜30 秒の範囲で指定してください"}
+
+    w = await run_cmd("which update-grub")
+    if w["returncode"] != 0:
+        return {"success": False, "message": "update-grub が見つかりません。この環境では利用できません。"}
+
+    txt = await _read_text("/etc/default/grub")
+    if txt is None:
+        return {"success": False, "message": "/etc/default/grub を読み取れませんでした"}
+    new_lines = []
+    has_timeout = False
+    for line in txt.split("\n"):
+        if line.startswith("GRUB_TIMEOUT="):
+            new_lines.append(f"GRUB_TIMEOUT={timeout}")
+            has_timeout = True
+        else:
+            new_lines.append(line)
+    if not has_timeout:
+        new_lines.append(f"GRUB_TIMEOUT={timeout}")
+    content = "\n".join(new_lines)
+    if not content.endswith("\n"):
+        content += "\n"
+    ok, err = await _write_root_file("/etc/default/grub", content)
+    if not ok:
+        return {"success": False, "message": f"/etc/default/grub の変更に失敗しました: {err}"}
+
+    upd = await run_cmd(_sudo("update-grub"), timeout=180)
+    if upd["returncode"] != 0:
+        # 失敗したら元の内容に戻して再生成する
+        await _write_root_file("/etc/default/grub", txt)
+        await run_cmd(_sudo("update-grub"), timeout=180)
+        return {"success": False,
+                "message": "update-grubに失敗したため、/etc/default/grub を元に戻しました"}
+    return {"success": True, "timeout": timeout,
+            "message": f"GRUB_TIMEOUT を {timeout} 秒に変更しました"}
 
 
 @app.post("/api/grub/next-boot-menu")

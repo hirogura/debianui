@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.7.0.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.7.0.1**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.7.0.1 の主な変更点
+
+- 「GRUB編集」の「現在のGRUB設定」で、GRUB_TIMEOUT の右側にプルダウン (0〜10 秒) と「変更」ボタンを追加しました。選択して変更すると /etc/default/grub を書き換えて update-grub を実行します (失敗時は元の設定に戻します)。
 
 ## v.7.0.0 の主な変更点
 
