@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">debian-UI<span class="logo-version">v.6.10.6</span></span>
+        <span class="logo-text">debian-UI<span class="logo-version">v.7.0.0</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -533,7 +533,7 @@
           <label style="font-size:0.85rem;"><input type="checkbox" id="iso-drop-swapfile"> swapファイル (/swap.img 等) を削除して予約する (大きく縮めたい場合のみ。fstab も修正され、ターミナルで確認プロンプトが出ます)</label>
         </div>
         <div style="margin-top:0.3rem;">
-          <label style="font-size:0.85rem;"><input type="checkbox" id="iso-keep-swap-partition"> 末尾のswapパーティションを残したまま、ルートとswapの間にISOパーティションを作る (Debian既定インストールの「ルート + 末尾swap」構成向け。swapの位置・容量・UUIDはそのまま)</label>
+          <label style="font-size:0.85rem;"><input type="checkbox" id="iso-keep-swap-partition" checked> 末尾のswapパーティションを残したまま、ルートとswapの間にISOパーティションを作る (Debian既定インストールの「ルート + 末尾swap」構成向け。swapの位置・容量・UUIDはそのまま)</label>
         </div>
         <div style="margin-top:0.3rem;">
           <label style="font-size:0.85rem;"><input type="checkbox" id="iso-replace-swap-partition"> 末尾のswapパーティションを削除してswapファイルに置き換える (ルートの後ろにswapパーティションがある場合に必要。再起動後に同じ容量の /swapfile を作成します)</label>
