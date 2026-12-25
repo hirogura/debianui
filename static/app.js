@@ -3773,6 +3773,7 @@ async function loadAppsPage() {
 // --- AIブラウザページ (OpenCode Desktop) ---
 async function loadAiBrowserPage() {
   await loadOpenCodeDesktopMinimize();
+  await loadAiBrowserStatus();
 }
 
 // --- 設定: セキュリティ (SSH) ---
@@ -4900,6 +4901,200 @@ async function installOpenCodeHeadlessBrowser() {
 }
 
 // --- Webアプリ: OpenCode Desktop を最小化で起動する ---
+// --- 設定: デスクトップ環境 (AIブラウザ操作用の仮想画面) ---
+const AI_BROWSER_BUTTON_IDS = [
+  'btn-ai-browser-install', 'btn-ai-browser-start', 'btn-ai-browser-stop',
+  'btn-ai-browser-disable', 'btn-ai-browser-restart', 'btn-ai-browser-open',
+  'btn-ai-browser-password',
+];
+let aiBrowserLastStatus = null;
+
+function aiBrowserSetButtonsDisabled(disabled) {
+  AI_BROWSER_BUTTON_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = disabled;
+  });
+}
+
+async function loadAiBrowserStatus() {
+  const badgeEl = document.getElementById('ai-browser-badge');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  try {
+    const resp = await fetch('/api/ai-browser/status');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderAiBrowserStatus(data);
+  } catch (e) {
+    aiBrowserLastStatus = null;
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    const detailEl = document.getElementById('ai-browser-detail');
+    if (detailEl) detailEl.textContent = `状態取得エラー: ${e.message}`;
+  }
+}
+
+function renderAiBrowserStatus(data) {
+  aiBrowserLastStatus = data;
+  const badgeEl = document.getElementById('ai-browser-badge');
+  const detailEl = document.getElementById('ai-browser-detail');
+  const installed = data.installed === true;
+  const unitInstalled = data.unit_installed === true;
+  const running = data.running === true;
+  const unitActive = data.unit_state === 'active';
+
+  if (badgeEl) {
+    if (running) {
+      badgeEl.innerHTML = '<span class="badge badge-active">稼働中</span>';
+    } else if (installed && unitActive) {
+      badgeEl.innerHTML = '<span class="badge badge-warn">応答なし</span>';
+    } else if (installed) {
+      badgeEl.innerHTML = '<span class="badge badge-other">導入済み・停止中</span>';
+    } else if (unitInstalled || data.packages_installed) {
+      badgeEl.innerHTML = '<span class="badge badge-warn">未完了</span>';
+    } else {
+      badgeEl.innerHTML = '<span class="badge badge-other">未導入</span>';
+    }
+  }
+
+  if (detailEl) {
+    const parts = [];
+    const missing = Object.entries(data.packages || {})
+      .filter(([, ok]) => !ok).map(([name]) => name);
+    if (missing.length) parts.push(`未導入パッケージ: ${missing.join(', ')}`);
+    if (unitInstalled) {
+      parts.push(`サービス: ${data.unit_state || '不明'} / 自動起動: ${data.unit_enabled ? '有効' : '無効'} / linger: ${data.linger ? '有効' : '無効'}`);
+    } else if (!missing.length) {
+      parts.push('サービスはまだ登録されていません。「インストール」で登録して起動します。');
+    }
+    if (running || unitActive) {
+      parts.push(`CDP: ${data.cdp_url || ''} / DISPLAY=${data.display || ':99'} / VNC: 127.0.0.1:${data.vnc_port || 5999}`);
+      parts.push(`プロファイル: ${data.profile_dir || ''}`);
+    }
+    detailEl.textContent = parts.join(' / ');
+  }
+
+  const setBtn = (id, disabled) => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = disabled;
+  };
+  setBtn('btn-ai-browser-install', running);
+  setBtn('btn-ai-browser-start', !unitInstalled || running || unitActive);
+  setBtn('btn-ai-browser-stop', !unitActive && !running);
+  setBtn('btn-ai-browser-disable', !unitInstalled || (!data.unit_enabled && !running));
+  setBtn('btn-ai-browser-restart', !unitInstalled);
+  setBtn('btn-ai-browser-open', !running);
+  setBtn('btn-ai-browser-password', !unitInstalled);
+}
+
+async function runAiBrowserAction(url, statusId, fallback, confirmMessage, busyMessage) {
+  if (confirmMessage && !confirm(confirmMessage)) return false;
+  const statusEl = document.getElementById(statusId);
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> ' + (busyMessage || '処理中...');
+  }
+  aiBrowserSetButtonsDisabled(true);
+  try {
+    const resp = await fetch(url, { method: 'POST' });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || fallback;
+    }
+    showStatus(data.message || fallback, data.success ? 'success' : 'error');
+    if (data.installed !== undefined || data.packages) {
+      renderAiBrowserStatus(data);
+    } else if (data.success) {
+      await loadAiBrowserStatus();
+    }
+    return !!data.success;
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+    return false;
+  } finally {
+    aiBrowserSetButtonsDisabled(false);
+    if (aiBrowserLastStatus) renderAiBrowserStatus(aiBrowserLastStatus);
+  }
+}
+
+async function installAiBrowser() {
+  return runAiBrowserAction(
+    '/api/ai-browser/install',
+    'ai-browser-status', 'AIブラウザ用デスクトップ環境をインストールしました。',
+    'AIブラウザ操作用の仮想デスクトップ環境をインストールしますか？\n\n'
+      + 'apt で次を導入します (数分かかります):\n'
+      + 'xvfb / openbox / chromium / x11vnc / fonts-noto-cjk / fcitx5 / fcitx5-mozc\n\n'
+      + 'あわせてランチャーとユーザーサービスを登録し、linger を有効化して起動します。'
+      + 'Chromium のプロファイルは ~/.config/chromium-ai に保存されます。',
+    'インストール中... (パッケージ導入に数分かかります)'
+  );
+}
+
+async function startAiBrowser() {
+  return runAiBrowserAction(
+    '/api/ai-browser/start',
+    'ai-browser-status', 'AIブラウザ用デスクトップ環境を起動しました。',
+    null,
+    '起動中...'
+  );
+}
+
+async function stopAiBrowser() {
+  return runAiBrowserAction(
+    '/api/ai-browser/stop',
+    'ai-browser-status', 'AIブラウザ用デスクトップ環境を停止しました。',
+    'AIブラウザ用デスクトップ環境を停止しますか？\n\n'
+      + 'Chromium を終了します (ログイン状態はプロファイルに保持されます)。',
+    '停止中...'
+  );
+}
+
+async function disableAiBrowser() {
+  return runAiBrowserAction(
+    '/api/ai-browser/disable',
+    'ai-browser-status', 'AIブラウザ用デスクトップ環境の自動起動を無効化しました。',
+    'AIブラウザ用デスクトップ環境の自動起動を無効化して停止しますか？\n\n'
+      + '次回のPC起動時にも自動で上がらなくなります（「停止」と違い、自動起動の設定自体を外します）。'
+      + '再び自動起動させるには「開始」を押してください。',
+    '無効化中...'
+  );
+}
+
+async function restartAiBrowser() {
+  return runAiBrowserAction(
+    '/api/ai-browser/restart',
+    'ai-browser-status', 'AIブラウザ用デスクトップ環境を再起動しました。',
+    null,
+    '再起動中...'
+  );
+}
+
+async function resetAiBrowserPassword() {
+  return runAiBrowserAction(
+    '/api/ai-browser/password-reset',
+    'ai-browser-status', 'VNC パスワードを再生成しました。',
+    'VNC パスワードを再生成しますか？\n\n'
+      + '旧パスワードは無効になります。稼働中の場合はサービスも再起動します。',
+    'パスワードを再生成中...'
+  );
+}
+
+function openAiBrowserScreen() {
+  const statusEl = document.getElementById('ai-browser-status');
+  if (!aiBrowserLastStatus || !aiBrowserLastStatus.running) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = '仮想画面が起動していません。「開始」を押してから開いてください。';
+    }
+    return;
+  }
+  window.open(location.origin + '/static/ai-browser-screen.html', '_blank');
+}
+
 async function loadOpenCodeDesktopMinimize() {
   const checkbox = document.getElementById('opencode-desktop-minimize-start');
   const detailEl = document.getElementById('opencode-desktop-minimize-detail');

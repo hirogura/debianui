@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AIブラウザ用仮想画面 (noVNC)</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Crect x='10' y='7' width='12' height='18' rx='2' fill='%23dbe2ee'/%3E%3Crect x='13.5' y='10.5' width='5' height='11' rx='1' fill='%23182438'/%3E%3C/svg%3E">
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#1e1e1e; font-family: system-ui, sans-serif; }
+  #bar { height:34px; display:flex; align-items:center; gap:8px; padding:0 10px; background:#252526; color:#ddd; font-size:12px; border-bottom:1px solid #333; }
+  #bar button { background:#333; color:#eee; border:1px solid #444; border-radius:4px; padding:3px 10px; cursor:pointer; font-size:12px; }
+  #bar button:hover { background:#3e3e42; }
+  #bar .spacer { flex:1; }
+  #frame { width:100%; height:calc(100% - 35px); border:0; background:#fff; display:block; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span><b>AIブラウザ用仮想画面</b>（noVNC）— Chromium の手動ログインや二段階認証はこちらで操作します</span>
+  <span class="spacer"></span>
+  <button id="btn-reload" type="button">再接続</button>
+  <button id="btn-zenkaku" type="button" title="IMEのオン/オフ (半角/全角キー)">半角/全角</button>
+  <button id="btn-full" type="button">全画面</button>
+</div>
+<iframe id="frame" title="AIブラウザ用仮想画面"></iframe>
+<script>
+(function () {
+  var frame = document.getElementById("frame");
+
+  async function load() {
+    // VNC パスワードは URL のクエリ (サーバーログに残る) ではなくフラグメントで渡す。
+    // スケーリングはリモート側の解像度を変えない「ローカルでスケーリング」を既定にする。
+    // サービス再起動中などは noVNC 自身が自動で再接続を試みる。
+    var hash = "autoconnect=true&resize=scale&reconnect=true&reconnect_delay=2000&reconnect_max_attempts=0";
+    try {
+      var resp = await fetch("/api/ai-browser/novnc-password");
+      var data = await resp.json().catch(function () { return {}; });
+      if (resp.ok && data.success && data.password) {
+        hash += "&password=" + encodeURIComponent(data.password);
+      }
+    } catch (e) { /* noVNC 側で入力を求める */ }
+    // 右ペインと同様、debian-UI と同一オリジンの noVNC (同梱資産 + WebSocket 中継)。
+    frame.src = location.origin + "/ai-novnc/vnc.html?r=" + Date.now() + "#" + hash;
+  }
+  load();
+
+  // ページを開いたままサービスが再起動しても、切断されたら数秒後に一度だけ再読み込みする。
+  var autoReloadTimer = null;
+  var autoReloading = false;
+  window.addEventListener("message", function (e) {
+    if (e.origin !== location.origin) return;
+    if (!e.data || e.data.type !== "ubuntu-novnc-disconnected") return;
+    if (autoReloadTimer) clearTimeout(autoReloadTimer);
+    autoReloadTimer = setTimeout(function () {
+      if (autoReloading) return;
+      autoReloading = true;
+      load();
+      setTimeout(function () { autoReloading = false; }, 5000);
+    }, 4000);
+  });
+
+  document.getElementById("btn-reload").addEventListener("click", load);
+  // 半角/全角キー (XK_Zenkaku_Hankaku = 0xff2a) を noVNC へ送信して IME を切り替える。
+  document.getElementById("btn-zenkaku").addEventListener("click", function () {
+    if (frame && frame.contentWindow) {
+      frame.contentWindow.postMessage(
+        { type: "ubuntu-novnc-send-key", keysym: 0xff2a, code: "" }, location.origin);
+    }
+  });
+  document.getElementById("btn-full").addEventListener("click", function () {
+    if (frame.requestFullscreen) frame.requestFullscreen().catch(function(){});
+  });
+})();
+</script>
+</body>
+</html>

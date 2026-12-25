@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.7.0.1**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.7.1.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.7.1.0 の主な変更点
+
+- cachy-UI から「AIブラウザ」の「デスクトップ環境」カード (AIブラウザ操作用の仮想デスクトップ環境) を移植しました。Xvfb (DISPLAY=:99) + openbox + Chromium (CDP 127.0.0.1:9222) + x11vnc (127.0.0.1:5999) の最小構成を apt で導入し、user systemd サービス (debianui-ai-browser.service、linger 有効化) で自動起動します。「画面を開く」で同一オリジン配信の noVNC (/ai-novnc) から同じ画面を操作でき、開始・停止・無効化・再起動・VNCパスワード再生成もカードから行えます。同梱ランチャーは scripts/ai-browser-env.sh です。
 
 ## v.7.0.1 の主な変更点
 

@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.7.0.1")
+app = FastAPI(title="debian-UI", version="v.7.1.0")
 
 
 class CrossSiteGuardMiddleware:
@@ -6921,6 +6921,736 @@ async def opencode_novnc_asset(asset_path: str):
         target, media_type=media_type,
         headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
     )
+
+
+def _ensure_vnc_password_files(username: str, config_dir: Path) -> str:
+    """VNC パスワード (平文と vncpasswd 形式) を用意して平文を返す (同期処理)。
+
+    平文は同一オリジンのページから noVNC のフラグメント経由で渡すために
+    0600 で保持する。vncpasswd 形式は VNC サーバー (w0vncserver / x11vnc) が読む。
+    vncpasswd コマンドが無い環境では x11vnc -storepasswd で代替生成する。
+    """
+    config_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(config_dir, 0o700)
+    _chown_user(str(config_dir), username)
+    plain_path = config_dir / "vnc-password"
+    passwd_path = config_dir / "vncpasswd"
+    password = ""
+    if plain_path.is_file():
+        password = plain_path.read_text(encoding="utf-8", errors="replace").strip()
+    regenerated = not password
+    if regenerated:
+        alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        password = "".join(secrets.choice(alphabet) for _ in range(16))
+        _write_private_file(plain_path, (password + "\n").encode(), username)
+    if regenerated or not passwd_path.is_file() or passwd_path.stat().st_size == 0:
+        vncpasswd = shutil.which("vncpasswd")
+        if vncpasswd is None and Path("/usr/sbin/vncpasswd").is_file():
+            vncpasswd = "/usr/sbin/vncpasswd"
+        if vncpasswd:
+            proc = subprocess.run(
+                [vncpasswd, "-f"], input=(password + "\n").encode("utf-8"),
+                capture_output=True, timeout=10,
+            )
+            if proc.returncode != 0 or not proc.stdout:
+                detail = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
+                raise OSError(f"vncpasswd によるパスワードファイル生成に失敗しました: {detail}")
+            _write_private_file(passwd_path, proc.stdout, username)
+        else:
+            x11vnc_bin = shutil.which("x11vnc")
+            if not x11vnc_bin:
+                raise OSError("vncpasswd / x11vnc のどちらも見つからず、"
+                              "VNC パスワードファイルを作成できません")
+            proc = subprocess.run(
+                [x11vnc_bin, "-storepasswd", password, str(passwd_path)],
+                capture_output=True, timeout=10,
+            )
+            if proc.returncode != 0 or not passwd_path.is_file():
+                detail = (proc.stderr or proc.stdout or b"").decode(
+                    "utf-8", errors="replace").strip()
+                raise OSError(f"x11vnc -storepasswd によるパスワードファイル生成に失敗しました: {detail}")
+            _write_private_file(passwd_path, passwd_path.read_bytes(), username)
+    logging.info("VNC password file ready at %s", passwd_path)
+    return password
+
+
+def _ensure_opencode_novnc_password(username: str, home: str) -> str:
+    """実画面用 noVNC の VNC パスワードを用意する (同期処理)。"""
+    return _ensure_vnc_password_files(username, _opencode_novnc_config_dir(home))
+
+
+def _read_vnc_password_file(config_dir: Path) -> str:
+    """保存済み VNC パスワード平文を読む (無ければ空文字列)。"""
+    plain_path = config_dir / "vnc-password"
+    try:
+        return plain_path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+
+async def _relay_websocket_to_tcp(websocket: WebSocket, port: int) -> None:
+    """noVNC の WebSocket をローカル VNC の TCP へ中継する共通処理。
+
+    websockify プロセスは立てず、debian-UI が同一オリジンで中継する
+    (VM Manager の websockify 中継と同じ方式。サブプロトコルも揃える)。
+    """
+    offered = [
+        p.strip() for p in websocket.headers.get("sec-websocket-protocol", "").split(",")
+    ]
+    subprotocol = "binary" if "binary" in offered else None
+    await websocket.accept(subprotocol=subprotocol)
+    writer = None
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+
+        async def ws_to_tcp():
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                data = message.get("bytes")
+                if data is not None:
+                    writer.write(data)
+                    await writer.drain()
+                elif message.get("text") is not None:
+                    writer.write(message["text"].encode("utf-8"))
+                    await writer.drain()
+
+        async def tcp_to_ws():
+            while True:
+                data = await reader.read(65536)
+                if not data:
+                    break
+                await websocket.send_bytes(data)
+
+        tasks = [asyncio.create_task(ws_to_tcp()),
+                 asyncio.create_task(tcp_to_ws())]
+        _done, pending = await asyncio.wait(
+            tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+    except Exception as exc:
+        logging.info("noVNC relay closed (port=%s): %s", port, exc)
+    finally:
+        if writer is not None:
+            try:
+                writer.close()
+            except Exception:
+                pass
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+
+
+@app.websocket(OPENCODE_NOVNC_PREFIX + "/websockify")
+async def opencode_novnc_websockify(websocket: WebSocket):
+    """noVNC の WebSocket をローカル VNC (127.0.0.1:5910) の TCP へ中継する。"""
+    await _relay_websocket_to_tcp(websocket, OPENCODE_NOVNC_VNC_PORT)
+
+
+def _novnc_asset_response(prefix: str, asset_path: str):
+    """同梱 noVNC 資産を debian-UI と同一オリジンで配信する共通処理。"""
+    if not asset_path:
+        return RedirectResponse(url=f"{prefix}/vnc.html")
+    base = _desktop_novnc_asset_dir().resolve()
+    target = (base / asset_path).resolve()
+    if target != base and base not in target.parents:
+        raise HTTPException(status_code=404, detail="invalid asset path")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="asset not found")
+    suffix = target.suffix.lower()
+    media_type = {
+        ".html": "text/html",
+        ".js": "text/javascript",
+        ".json": "application/json",
+        ".css": "text/css",
+        ".svg": "image/svg+xml",
+        ".png": "image/png",
+        ".ico": "image/x-icon",
+        ".mp3": "audio/mpeg",
+        ".ttf": "font/ttf",
+    }.get(suffix) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    return FileResponse(
+        target, media_type=media_type,
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
+
+
+
+_USER_SYSTEMCTL_QUERY_ACTIONS = {"is-active", "is-enabled", "is-failed"}
+
+
+async def _ensure_user_manager_running(username: str) -> bool:
+    """ユーザーマネージャー (systemd --user) のバスが利用可能か確認し、必要なら起動する。
+
+    linger を有効化してもユーザーマネージャーは次回起動時に spawn されるため
+    (loginctl man 参照)、ヘッドレス環境では enable-linger 直後でも
+    /run/user/<uid>/bus が存在せず systemctl --user が接続に失敗する。
+    その場合は system scope で user@<uid>.service を起動し、バスの出現を待つ。
+    起動済みなら何もせず True を返す。
+    """
+    uid = pwd.getpwnam(username).pw_uid
+    bus_path = f"/run/user/{uid}/bus"
+    if os.path.exists(bus_path):
+        return True
+    r = await run_cmd(_sudo(f"systemctl start user@{uid}.service"), timeout=60)
+    if r["returncode"] != 0:
+        return os.path.exists(bus_path)
+    for _ in range(20):
+        if os.path.exists(bus_path):
+            return True
+        await asyncio.sleep(0.5)
+    return os.path.exists(bus_path)
+
+
+async def _user_systemctl_args(username: str, args: str, timeout: int = 30) -> dict:
+    """プライマリユーザーの user systemd を任意の引数で操作する。
+
+    変更系コマンドでは事前にユーザーマネージャーの起動を確認する
+    (ヘッドレス環境では未ログインのためバスが無いことがある)。
+    照会系 (is-active 等) は起動を試みず、バスが無ければ従来どおり失敗する
+    (状態表示のたびにユーザーマネージャーを起こし直すのを避けるため)。
+    """
+    action = args.strip().split(None, 1)[0] if args.strip() else ""
+    if action not in _USER_SYSTEMCTL_QUERY_ACTIONS:
+        await _ensure_user_manager_running(username)
+    r = await run_cmd(f"id -u {shlex.quote(username)}", timeout=5)
+    uid = r["stdout"].strip()
+    if not uid.isdigit():
+        uid = "1000"
+    runtime = f"/run/user/{uid}"
+    env_prefix = (
+        f"env XDG_RUNTIME_DIR={shlex.quote(runtime)} "
+        f"DBUS_SESSION_BUS_ADDRESS={shlex.quote('unix:path=' + runtime + '/bus')} "
+    )
+    return await run_cmd(
+        _as_user_cmd(username, f"{env_prefix}systemctl --user {args}"),
+        timeout=timeout,
+    )
+
+
+
+# ============================================================
+# 7.6b デスクトップ環境 (AIブラウザ操作用の最小仮想画面)
+# ============================================================
+# デスクトップ環境のない (CUI) PC に、フルデスクトップを入れずに
+# 「AI が操作する headed Chromium + 人間が noVNC で同じ画面を見る」環境を作る。
+# 構成は同梱ランチャー scripts/ai-browser-env.sh が担い、順序は
+#   Xvfb (:99, 1280x800) → openbox → fcitx5 → chromium → x11vnc
+# Chromium はプロファイル (~/.config/chromium-ai) を永続化し、
+# CDP を 127.0.0.1:9222 で公開する (Playwright 等の AI エージェントが接続)。
+# x11vnc は 127.0.0.1:5999 のみに待受し、パスワード認証する。
+# noVNC の配信と WebSocket 中継は実画面用 noVNC (/novnc-desktop) と同じく
+# debian-UI が同一オリジン (/ai-novnc) で行うため、websockify プロセスや
+# 新しい公開ポートは作らない (SSH 転送も不要で Tailscale 経由でそのまま開ける)。
+# サービスはプライマリユーザーの user systemd ユニット
+# (debianui-ai-browser.service、oneshot + RemainAfterExit) で管理し、
+# linger を有効化してログインなしでも起動時に自動起動する。
+AI_BROWSER_DISPLAY = ":99"
+AI_BROWSER_VNC_PORT = int(os.environ.get("AI_BROWSER_VNC_PORT", "5999"))
+AI_BROWSER_CDP_PORT = int(os.environ.get("AI_BROWSER_CDP_PORT", "9222"))
+AI_BROWSER_UNIT = "debianui-ai-browser.service"
+AI_BROWSER_SCRIPT_NAME = "debianui-ai-browser.sh"
+AI_BROWSER_PACKAGES = (
+    "xvfb", "openbox", "chromium", "x11vnc",
+    "fonts-noto-cjk", "fcitx5", "fcitx5-mozc",
+)
+AI_NOVNC_PREFIX = "/ai-novnc"
+AI_BROWSER_SCRIPT_SRC = BASE_DIR / "scripts" / "ai-browser-env.sh"
+AI_BROWSER_UNIT_CONTENT = """[Unit]
+Description=Debian-UI AI browser virtual desktop (Xvfb :99 + Chromium + x11vnc)
+After=default.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%h/.local/bin/debianui-ai-browser.sh start
+ExecStop=%h/.local/bin/debianui-ai-browser.sh stop
+TimeoutStartSec=180
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target
+"""
+_ai_browser_lock = asyncio.Lock()
+
+
+def _ai_browser_config_dir(home: str) -> Path:
+    return Path(home) / ".config" / "debianui-ai-browser"
+
+
+def _ai_browser_script_path(home: str) -> Path:
+    return Path(home) / ".local" / "bin" / AI_BROWSER_SCRIPT_NAME
+
+
+def _ai_browser_unit_path(home: str) -> Path:
+    return Path(home) / ".config" / "systemd" / "user" / AI_BROWSER_UNIT
+
+
+def _ai_browser_cdp_ok() -> bool:
+    """CDP (127.0.0.1:9222/json/version) が Chromium の応答を返すか (同期処理)。"""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(
+                f"http://127.0.0.1:{AI_BROWSER_CDP_PORT}/json/version",
+                timeout=2) as resp:
+            return resp.status == 200 and b'"Browser"' in resp.read(4096)
+    except Exception:
+        return False
+
+
+async def _ai_browser_status_data() -> dict:
+    """AIブラウザ用デスクトップ環境のパッケージ/サービス/稼働状態を返す。"""
+    username, home, _shell = get_primary_user()
+    checks = await asyncio.gather(*[
+        run_cmd(f"dpkg-query -W -f='${{Status}}' {pkg} 2>/dev/null | grep -q 'install ok installed'", timeout=10)
+        for pkg in AI_BROWSER_PACKAGES
+    ])
+    packages = {pkg: r["returncode"] == 0
+                for pkg, r in zip(AI_BROWSER_PACKAGES, checks)}
+    packages_installed = all(packages.values())
+
+    unit_installed = _ai_browser_unit_path(home).is_file()
+    script_path = _ai_browser_script_path(home)
+    script_installed = script_path.is_file() and os.access(script_path, os.X_OK)
+    linger = Path(f"/var/lib/systemd/linger/{username}").is_file()
+
+    unit_state = ""
+    unit_enabled = False
+    if unit_installed:
+        state_r, enabled_r = await asyncio.gather(
+            _user_systemctl_args(username, f"is-active {AI_BROWSER_UNIT}"),
+            _user_systemctl_args(username, f"is-enabled {AI_BROWSER_UNIT}"),
+        )
+        unit_state = state_r["stdout"].strip()
+        unit_enabled = enabled_r["stdout"].strip() == "enabled"
+
+    cdp_ok, vnc_listening = await asyncio.gather(
+        asyncio.to_thread(_ai_browser_cdp_ok),
+        asyncio.to_thread(_desktop_novnc_port_listening, AI_BROWSER_VNC_PORT),
+    )
+    return {
+        "installed": packages_installed and unit_installed and script_installed,
+        "packages_installed": packages_installed,
+        "packages": packages,
+        "unit_installed": unit_installed,
+        "script_installed": script_installed,
+        "unit_state": unit_state,
+        "unit_enabled": unit_enabled,
+        "linger": linger,
+        "running": bool(cdp_ok and vnc_listening),
+        "cdp": bool(cdp_ok),
+        "vnc_listening": bool(vnc_listening),
+        "display": AI_BROWSER_DISPLAY,
+        "vnc_port": AI_BROWSER_VNC_PORT,
+        "cdp_port": AI_BROWSER_CDP_PORT,
+        "cdp_url": f"http://127.0.0.1:{AI_BROWSER_CDP_PORT}",
+        "profile_dir": str(Path(home) / ".config" / "chromium-ai"),
+        "config_dir": str(_ai_browser_config_dir(home)),
+        "script_path": str(script_path),
+        "unit": AI_BROWSER_UNIT,
+        "user": username,
+    }
+
+
+def _ensure_user_dir(path: Path, home: str, username: str) -> None:
+    """ディレクトリを作成し、ホーム配下の親を含めて所有者をユーザーに戻す (同期処理)。"""
+    path.mkdir(parents=True, exist_ok=True)
+    cur = path
+    home_path = Path(home)
+    while True:
+        _chown_user(str(cur), username)
+        if cur == home_path or cur.parent == cur:
+            break
+        cur = cur.parent
+
+
+def _install_ai_browser_files(username: str, home: str) -> None:
+    """ランチャースクリプト / user ユニット / 運用メモを配置する (同期処理)。"""
+    if not AI_BROWSER_SCRIPT_SRC.is_file():
+        raise OSError(f"同梱ランチャーが見つかりません: {AI_BROWSER_SCRIPT_SRC}")
+
+    script_path = _ai_browser_script_path(home)
+    _ensure_user_dir(script_path.parent, home, username)
+    fd = os.open(script_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o755)
+    try:
+        os.write(fd, AI_BROWSER_SCRIPT_SRC.read_bytes())
+    finally:
+        os.close(fd)
+    os.chmod(script_path, 0o755)
+    _chown_user(str(script_path), username)
+
+    unit_path = _ai_browser_unit_path(home)
+    _ensure_user_dir(unit_path.parent, home, username)
+    fd = os.open(unit_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        os.write(fd, AI_BROWSER_UNIT_CONTENT.encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.chmod(unit_path, 0o644)
+    _chown_user(str(unit_path), username)
+
+    readme_path = Path(home) / "AI_BROWSER_README.md"
+    readme = f"""# AIブラウザ操作用デスクトップ環境 (debian-UI)
+
+デスクトップ環境のない PC 上の仮想画面で、Chromium を headed で動かす最小構成です。
+AI エージェントと人間が同じブラウザセッションを共有できます。
+
+## 構成
+
+- 仮想ディスプレイ: Xvfb `DISPLAY={AI_BROWSER_DISPLAY}` (1280x800) + openbox
+- ブラウザ: Chromium (プロファイル永続化: `~/.config/chromium-ai`)
+- CDP: `http://127.0.0.1:{AI_BROWSER_CDP_PORT}` (AI エージェント接続用 /json/version)
+- VNC: x11vnc `127.0.0.1:{AI_BROWSER_VNC_PORT}` (localhost のみ / パスワード認証)
+- noVNC: debian-UI が同一オリジンで配信・中継する (`/ai-novnc/`)。
+  公開ポートは増えず、Tailscale 経由で debian-UI を開けばそのまま画面が見られます。
+- 日本語入力: fcitx5 + mozc (GTK_IM_MODULE=fcitx 等をランチャーが設定)
+
+## 操作
+
+debian-UI の「AIブラウザ」>「デスクトップ環境」カードのボタンで行えます。
+手動で行う場合:
+
+```
+~/.local/bin/debianui-ai-browser.sh start    # 起動
+~/.local/bin/debianui-ai-browser.sh stop     # 停止
+~/.local/bin/debianui-ai-browser.sh status   # 状態確認
+systemctl --user restart {AI_BROWSER_UNIT}  # サービスとして再起動
+journalctl --user -u {AI_BROWSER_UNIT}      # ログ
+```
+
+サービスは linger 有効化済みのユーザーサービスとして PC 起動時に自動起動します。
+
+## 人間が画面を見る方法
+
+debian-UI のカードの「画面を開く」ボタン (noVNC) を押すのが基本です
+(VNC パスワードは自動で渡されます)。
+SSH のポートフォワードで見る場合は次も使えます:
+
+```
+ssh -L {AI_BROWSER_VNC_PORT}:127.0.0.1:{AI_BROWSER_VNC_PORT} <user>@<host>
+# → VNC クライアントで 127.0.0.1:{AI_BROWSER_VNC_PORT} へ接続
+```
+
+## AI エージェントからの接続
+
+```
+DISPLAY={AI_BROWSER_DISPLAY}
+CDP エンドポイント: http://127.0.0.1:{AI_BROWSER_CDP_PORT}
+```
+
+(Playwright 等は既存の Chromium に connect_over_cdp でつないでください)
+
+## VNC パスワード
+
+`~/.config/debianui-ai-browser/` に自動生成して保存しています (0600):
+
+- `vnc-password`: 平文 (debian-UI の noVNC 自動ログイン用)
+- `vncpasswd`: x11vnc が読む形式
+
+変更は debian-UI カードの「パスワード再生成」ボタンで行えます
+(再生成するとサービスも再起動します)。平文を直接編集した場合は
+`vncpasswd` 側も合わせて作り直してください
+(`x11vnc -storepasswd <パスワード> ~/.config/debianui-ai-browser/vncpasswd`)。
+
+## 確認コマンド
+
+```
+curl -s http://127.0.0.1:{AI_BROWSER_CDP_PORT}/json/version
+ss -tlnp | grep -E ':{AI_BROWSER_VNC_PORT}|:{AI_BROWSER_CDP_PORT}'
+```
+"""
+    fd = os.open(readme_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        os.write(fd, readme.encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.chmod(readme_path, 0o644)
+    _chown_user(str(readme_path), username)
+
+
+def _delete_ai_browser_password_files(home: str) -> None:
+    """VNC パスワードファイル2点を削除する (同期処理。再生成用)。"""
+    config_dir = _ai_browser_config_dir(home)
+    for name in ("vnc-password", "vncpasswd"):
+        (config_dir / name).unlink(missing_ok=True)
+
+
+async def _wait_ai_browser_ready(attempts: int = 30) -> bool:
+    """CDP と VNC の両方が応答するまで待つ (最大 attempts 秒)。"""
+    for _ in range(attempts):
+        cdp_ok = await asyncio.to_thread(_ai_browser_cdp_ok)
+        if cdp_ok and await asyncio.to_thread(
+                _desktop_novnc_port_listening, AI_BROWSER_VNC_PORT):
+            return True
+        await asyncio.sleep(1)
+    return False
+
+
+def _ai_browser_user_error(username: str) -> str | None:
+    """デスクトップ環境を動かせるユーザーでなければ理由文を返す。"""
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return f"ユーザー {username} が見つかりません。"
+    if username == "root" or uid < 1000:
+        return ("ログインユーザーを特定できませんでした。"
+                "root では仮想デスクトップを起動しないため中止します。")
+    return None
+
+
+def _ai_browser_busy_payload() -> dict:
+    return {"success": False,
+            "message": "AIブラウザ用デスクトップ環境の処理が実行中のため、完了後に再試行してください。"}
+
+
+@app.get("/api/ai-browser/status")
+async def ai_browser_status():
+    """AIブラウザ用デスクトップ環境の状態を返す。"""
+    return await _ai_browser_status_data()
+
+
+@app.post("/api/ai-browser/install")
+async def ai_browser_install():
+    """パッケージ導入 + ランチャー/ユニット配置 + linger 有効化 + 起動を行う。"""
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, home, _shell = get_primary_user()
+        err = _ai_browser_user_error(username)
+        if err:
+            return {"success": False, "message": err,
+                    **await _ai_browser_status_data()}
+
+        r = await run_cmd(
+            _sudo("DEBIAN_FRONTEND=noninteractive apt-get install -y " + " ".join(AI_BROWSER_PACKAGES)),
+            timeout=1800)
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-500:]
+            return {"success": False,
+                    "message": f"パッケージの導入に失敗しました: {detail}",
+                    **await _ai_browser_status_data()}
+
+        try:
+            await asyncio.to_thread(_install_ai_browser_files, username, home)
+            await asyncio.to_thread(
+                _ensure_vnc_password_files, username, _ai_browser_config_dir(home))
+        except (OSError, subprocess.SubprocessError) as e:
+            return {"success": False, "message": f"ファイルの配置に失敗しました: {e}",
+                    **await _ai_browser_status_data()}
+
+        # ヘッドレスでも起動時に自動起動するよう linger を有効化する。
+        # linger の有効化だけではユーザーマネージャーは起動しない (次回起動時) ため、
+        # 直後の systemctl --user は _user_systemctl_args 側で user@<uid> を起動してから行う。
+        linger_r = await run_cmd(
+            _sudo(f"loginctl enable-linger {shlex.quote(username)}"), timeout=60)
+        linger_ok = linger_r["returncode"] == 0
+
+        await _user_systemctl_args(username, "daemon-reload", timeout=60)
+        started = await _user_systemctl_args(
+            username, f"enable --now {AI_BROWSER_UNIT}", timeout=240)
+        if started["returncode"] != 0:
+            detail = ((started["stderr"] or started["stdout"] or "").strip())[-500:]
+            msg = (f"サービス ({AI_BROWSER_UNIT}) の有効化に失敗しました: {detail}。"
+                   "ファイルとパッケージは導入済みです。PC へのログイン後 (または再起動後)、"
+                   "カードの「開始」を押すか手動で有効化してください。")
+            if not linger_ok:
+                msg += (f" また linger の有効化にも失敗しています "
+                        f"(`loginctl enable-linger {username}` を手動で実行してください)。")
+            return {"success": False, "message": msg,
+                    **await _ai_browser_status_data()}
+
+        ready = await _wait_ai_browser_ready()
+        status = await _ai_browser_status_data()
+        msg = "AIブラウザ用デスクトップ環境をインストールし、起動しました。"
+        if not linger_ok:
+            msg += (f" ただし linger の有効化に失敗したため、自動起動は"
+                    f"ログイン時に限られます (`loginctl enable-linger {username}` を手動実行してください)。")
+        if ready:
+            msg += " 「画面を開く」で noVNC を表示できます。"
+        else:
+            msg += (f" ただしまだ応答を確認できませんでした。"
+                    f"`journalctl --user -u {AI_BROWSER_UNIT}` でログを確認してください。")
+        return {"success": True, "message": msg, **status}
+
+
+@app.post("/api/ai-browser/start")
+async def ai_browser_start():
+    """AIブラウザ用デスクトップ環境のサービスを開始する (自動起動も有効化する)。"""
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, home, _shell = get_primary_user()
+        err = _ai_browser_user_error(username)
+        if err:
+            return {"success": False, "message": err,
+                    **await _ai_browser_status_data()}
+        if not _ai_browser_unit_path(home).is_file():
+            return {"success": False,
+                    "message": "まだインストールされていません。「インストール」を押してください。",
+                    **await _ai_browser_status_data()}
+        await _user_systemctl_args(username, "daemon-reload", timeout=60)
+        # start ではなく enable --now にし、「無効化」で自動起動を切った状態からでも
+        # 「開始」を押すだけで自動起動込みで復帰できるようにする。
+        r = await _user_systemctl_args(
+            username, f"enable --now {AI_BROWSER_UNIT}", timeout=240)
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-500:]
+            return {"success": False, "message": f"起動に失敗しました: {detail}",
+                    **await _ai_browser_status_data()}
+        ready = await _wait_ai_browser_ready()
+        status = await _ai_browser_status_data()
+        if ready:
+            return {"success": True,
+                    "message": "AIブラウザ用デスクトップ環境を起動しました (自動起動も有効です)。",
+                    **status}
+        return {"success": False,
+                "message": ("サービスは開始されましたが、CDP/VNC の応答を確認できませんでした。"
+                            f"`journalctl --user -u {AI_BROWSER_UNIT}` でログを確認してください。"),
+                **status}
+
+
+@app.post("/api/ai-browser/stop")
+async def ai_browser_stop():
+    """AIブラウザ用デスクトップ環境のサービスを停止する。"""
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, _home, _shell = get_primary_user()
+        r = await _user_systemctl_args(
+            username, f"stop {AI_BROWSER_UNIT}", timeout=180)
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-500:]
+            return {"success": False, "message": f"停止に失敗しました: {detail}",
+                    **await _ai_browser_status_data()}
+        return {"success": True,
+                "message": "AIブラウザ用デスクトップ環境を停止しました。",
+                **await _ai_browser_status_data()}
+
+
+@app.post("/api/ai-browser/disable")
+async def ai_browser_disable():
+    """AIブラウザ用デスクトップ環境の自動起動を無効化して停止する。
+
+    「停止」との違いは自動起動 (enable) も解除すること。linger 自体は
+    維持する (他のユーザーサービスへの影響を避けるため)。
+    再び自動起動させるには「開始」(enable --now) を押す。
+    """
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, home, _shell = get_primary_user()
+        if not _ai_browser_unit_path(home).is_file():
+            return {"success": False,
+                    "message": "まだインストールされていません。「インストール」を押してください。",
+                    **await _ai_browser_status_data()}
+        r = await _user_systemctl_args(
+            username, f"disable --now {AI_BROWSER_UNIT}", timeout=180)
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-500:]
+            return {"success": False, "message": f"無効化に失敗しました: {detail}",
+                    **await _ai_browser_status_data()}
+        return {"success": True,
+                "message": "AIブラウザ用デスクトップ環境の自動起動を無効化し、停止しました。"
+                           "再び自動起動させるには「開始」を押してください。",
+                **await _ai_browser_status_data()}
+
+
+@app.post("/api/ai-browser/restart")
+async def ai_browser_restart():
+    """AIブラウザ用デスクトップ環境のサービスを再起動する。"""
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, _home, _shell = get_primary_user()
+        r = await _user_systemctl_args(
+            username, f"restart {AI_BROWSER_UNIT}", timeout=300)
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-500:]
+            return {"success": False, "message": f"再起動に失敗しました: {detail}",
+                    **await _ai_browser_status_data()}
+        ready = await _wait_ai_browser_ready()
+        status = await _ai_browser_status_data()
+        if ready:
+            return {"success": True,
+                    "message": "AIブラウザ用デスクトップ環境を再起動しました。", **status}
+        return {"success": False,
+                "message": ("再起動しましたが、CDP/VNC の応答を確認できませんでした。"
+                            f"`journalctl --user -u {AI_BROWSER_UNIT}` でログを確認してください。"),
+                **status}
+
+
+@app.post("/api/ai-browser/password-reset")
+async def ai_browser_password_reset():
+    """VNC パスワードを再生成する (稼働中ならサービスも再起動する)。"""
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, home, _shell = get_primary_user()
+        err = _ai_browser_user_error(username)
+        if err:
+            return {"success": False, "message": err,
+                    **await _ai_browser_status_data()}
+        if not _ai_browser_unit_path(home).is_file():
+            return {"success": False,
+                    "message": "まだインストールされていません。「インストール」を押してください。",
+                    **await _ai_browser_status_data()}
+        try:
+            await asyncio.to_thread(_delete_ai_browser_password_files, home)
+            await asyncio.to_thread(
+                _ensure_vnc_password_files, username, _ai_browser_config_dir(home))
+        except (OSError, subprocess.SubprocessError) as e:
+            return {"success": False, "message": f"パスワードの再生成に失敗しました: {e}",
+                    **await _ai_browser_status_data()}
+
+        state_r = await _user_systemctl_args(
+            username, f"is-active {AI_BROWSER_UNIT}")
+        if state_r["stdout"].strip() == "active":
+            r = await _user_systemctl_args(
+                username, f"restart {AI_BROWSER_UNIT}", timeout=300)
+            if r["returncode"] != 0:
+                detail = ((r["stderr"] or r["stdout"] or "").strip())[-300:]
+                return {"success": False,
+                        "message": f"パスワードは再生成しましたが再起動に失敗しました: {detail}",
+                        **await _ai_browser_status_data()}
+            await _wait_ai_browser_ready()
+            msg = "VNC パスワードを再生成し、サービスを再起動しました（旧パスワードは無効です）。"
+        else:
+            msg = "VNC パスワードを再生成しました（旧パスワードは無効です）。次回の起動時から使われます。"
+        return {"success": True, "message": msg,
+                **await _ai_browser_status_data()}
+
+
+@app.get("/api/ai-browser/novnc-password")
+async def ai_browser_novnc_password():
+    """仮想画面用 noVNC へ自動入力するための VNC パスワードを返す。
+
+    実画面用パスワードとは別に ~/.config/debianui-ai-browser/ (0600) で
+    管理する。パスワード自体は URL には載せず、ページ側がフラグメント
+    経由で noVNC に渡す。
+    """
+    _username, home, _shell = get_primary_user()
+    password = await asyncio.to_thread(
+        _read_vnc_password_file, _ai_browser_config_dir(home))
+    if not password:
+        return {"success": False,
+                "message": "VNCパスワードがまだありません。「インストール」を押して準備してください。"}
+    return {"success": True, "password": password}
+
+
+@app.websocket(AI_NOVNC_PREFIX + "/websockify")
+async def ai_browser_novnc_websockify(websocket: WebSocket):
+    """仮想画面用 noVNC の WebSocket を x11vnc (127.0.0.1:5999) へ中継する。"""
+    await _relay_websocket_to_tcp(websocket, AI_BROWSER_VNC_PORT)
+
+
+@app.get(AI_NOVNC_PREFIX + "/{asset_path:path}")
+async def ai_browser_novnc_asset(asset_path: str):
+    """同梱 noVNC 資産を debian-UI と同一オリジンで配信する (仮想画面用)。"""
+    return _novnc_asset_response(AI_NOVNC_PREFIX, asset_path)
 
 
 # --- 8.6 ノートPC 蓋閉じでもスリープしない設定 (systemd-logind) ---
