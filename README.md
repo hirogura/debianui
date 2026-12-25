@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.7.1.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.7.1.1**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.7.1.1 の主な変更点
+
+- AIブラウザ操作用の仮想デスクトップ環境で、Chromium が英語表示になっていた問題を修正しました。導入パッケージに chromium-l10n を追加し、ランチャーが LANG=ja_JP.UTF-8 / --lang=ja で起動します。既に導入済みの環境では「インストール」を再実行すると日本語化されます。
 
 ## v.7.1.0 の主な変更点
 

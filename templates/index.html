@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">debian-UI<span class="logo-version">v.7.1.0</span></span>
+        <span class="logo-text">debian-UI<span class="logo-version">v.7.1.1</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -1149,7 +1149,7 @@
               <span id="ai-browser-badge"><span class="badge badge-other">確認中...</span></span>
             </div>
             <div class="muted" style="font-size:0.78rem;">デスクトップ環境がない (CUI) PC 向けに、フルデスクトップを入れず Xvfb (<code>DISPLAY=:99</code>・1280x800) + openbox + Chromium の最小構成を導入します。AI エージェントが headed 状態の Chromium を CDP (<code>http://127.0.0.1:9222</code>) で操作し、人間は「画面を開く」(noVNC) から同じ画面で手動ログインや二段階認証・CAPTCHA に対応できます。ログイン状態はプロファイル (<code>~/.config/chromium-ai</code>) に保持され、AI 側もそのまま引き継げます。</div>
-            <div class="muted" style="font-size:0.78rem;">x11vnc は 127.0.0.1:5999 のみで待受しパスワード認証します。noVNC の配信は debian-UI と同一オリジンで行うため新しい公開ポートは増えません。日本語フォント (<code>fonts-noto-cjk</code>) と日本語入力 (<code>fcitx5</code> + <code>fcitx5-mozc</code>) も一緒に導入します。サービスはユーザーサービスとして PC 起動時に自動起動します (linger 有効化)。「停止」はその場で止まるだけで次回の起動時には自動で再開します。自動起動自体を止める場合は「無効化」を押してください (再び自動起動させるには「開始」を押します)。「インストール」には数分かかります。</div>
+            <div class="muted" style="font-size:0.78rem;">x11vnc は 127.0.0.1:5999 のみで待受しパスワード認証します。noVNC の配信は debian-UI と同一オリジンで行うため新しい公開ポートは増えません。Chromium の日本語表示 (<code>chromium-l10n</code>)、日本語フォント (<code>fonts-noto-cjk</code>) と日本語入力 (<code>fcitx5</code> + <code>fcitx5-mozc</code>) も一緒に導入します。サービスはユーザーサービスとして PC 起動時に自動起動します (linger 有効化)。「停止」はその場で止まるだけで次回の起動時には自動で再開します。自動起動自体を止める場合は「無効化」を押してください (再び自動起動させるには「開始」を押します)。「インストール」には数分かかります。</div>
             <div class="muted" id="ai-browser-detail" style="font-size:0.78rem;"></div>
           </div>
         </div>

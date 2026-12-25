@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.7.1.0")
+app = FastAPI(title="debian-UI", version="v.7.1.1")
 
 
 class CrossSiteGuardMiddleware:
@@ -7155,7 +7155,7 @@ AI_BROWSER_CDP_PORT = int(os.environ.get("AI_BROWSER_CDP_PORT", "9222"))
 AI_BROWSER_UNIT = "debianui-ai-browser.service"
 AI_BROWSER_SCRIPT_NAME = "debianui-ai-browser.sh"
 AI_BROWSER_PACKAGES = (
-    "xvfb", "openbox", "chromium", "x11vnc",
+    "xvfb", "openbox", "chromium", "chromium-l10n", "x11vnc",
     "fonts-noto-cjk", "fcitx5", "fcitx5-mozc",
 )
 AI_NOVNC_PREFIX = "/ai-novnc"

@@ -5027,7 +5027,7 @@ async function installAiBrowser() {
     'ai-browser-status', 'AIブラウザ用デスクトップ環境をインストールしました。',
     'AIブラウザ操作用の仮想デスクトップ環境をインストールしますか？\n\n'
       + 'apt で次を導入します (数分かかります):\n'
-      + 'xvfb / openbox / chromium / x11vnc / fonts-noto-cjk / fcitx5 / fcitx5-mozc\n\n'
+      + 'xvfb / openbox / chromium / chromium-l10n / x11vnc / fonts-noto-cjk / fcitx5 / fcitx5-mozc\n\n'
       + 'あわせてランチャーとユーザーサービスを登録し、linger を有効化して起動します。'
       + 'Chromium のプロファイルは ~/.config/chromium-ai に保存されます。',
     'インストール中... (パッケージ導入に数分かかります)'

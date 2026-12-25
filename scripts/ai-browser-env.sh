@@ -177,8 +177,10 @@ start_all() {
     fi
     launch chromium "$LOG_DIR/chromium.log" \
         env "DISPLAY=$DISPLAY_NAME" \
+            "LANG=ja_JP.UTF-8" "LANGUAGE=ja" \
             "GTK_IM_MODULE=fcitx" "QT_IM_MODULE=fcitx" "XMODIFIERS=@im=fcitx" \
         "$chrome_bin" \
+            --lang=ja \
             --no-first-run --no-default-browser-check --disable-dev-shm-usage \
             --user-data-dir="$PROFILE_DIR" \
             --remote-debugging-port="$CDP_PORT" --remote-debugging-address=127.0.0.1 \
