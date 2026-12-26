@@ -283,7 +283,7 @@ body.sidebar-collapsed .btn-sidebar {
 .tab-content { display: none; }
 .tab-content.active { display: block; }
 
-/* 埋め込みアプリ (selfcode / Disk Manager / selfEx / VM Manager / Easy LXD) 表示中は右ペインいっぱいを使う */
+/* 埋め込みアプリ (selfcode / Disk Manager / selfEx / VM Manager / Easy Incus) 表示中は右ペインいっぱいを使う */
 .content.embedded-app-active {
   max-width: none;
   padding: 0.5rem 0.8rem;
@@ -293,7 +293,7 @@ body.sidebar-collapsed .btn-sidebar {
 #tab-diskmanager.active,
 #tab-selfex.active,
 #tab-vmmanager.active,
-#tab-easylxd.active {
+#tab-easyincus.active {
   display: flex;
   flex-direction: column;
   height: calc(100vh - 1rem);
@@ -305,7 +305,7 @@ body.sidebar-collapsed .btn-sidebar {
 #tab-diskmanager.active .terminal-header,
 #tab-selfex.active .terminal-header,
 #tab-vmmanager.active .terminal-header,
-#tab-easylxd.active .terminal-header {
+#tab-easyincus.active .terminal-header {
   margin-bottom: 0.4rem;
 }
 
@@ -314,7 +314,7 @@ body.sidebar-collapsed .btn-sidebar {
 #diskmanager-container,
 #selfex-container,
 #vmmanager-container,
-#easylxd-container {
+#easyincus-container {
   flex: 1;
   min-height: 0;
   display: flex;
