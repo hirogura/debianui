@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.7.2.2**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.7.2.3**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.7.2.3 の主な変更点
+
+- Easy Incus のアプリインストールで、コンテナ内に git / curl が無い場合に前提パッケージとして自動で入れるようにしました（selfrss / selfphoto 等の git clone 前提アプリが素のイメージでも入るようになります）。
 
 ## v.7.2.2 の主な変更点
 

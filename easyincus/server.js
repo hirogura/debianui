@@ -1371,7 +1371,15 @@ const server = http.createServer(async (req, res) => {
       await getInstance(body.container);
       send('log', { message: `=== ${body.container} へ ${cfg.label} をインストール開始 ===` });
       cfg.installCmds.forEach(l => send('log', { message: `$ ${l}` }));
-      await incusExec(body.container, cfg.installCmds.join('\n'), 1800000, streamToLog(msg => send('log', { message: msg })));
+      // 多くのアプリが git clone / curl 前提のため、不足していれば先に入れる
+      // (素の Ubuntu/Debian イメージには git が無いことがある)。
+      const prereq = [
+        'missing=""',
+        'command -v git >/dev/null 2>&1 || missing="$missing git"',
+        'command -v curl >/dev/null 2>&1 || missing="$missing curl"',
+        'if [ -n "$missing" ]; then echo "前提パッケージをインストールします:$missing"; if command -v apt-get >/dev/null 2>&1; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $missing ca-certificates; elif command -v pacman >/dev/null 2>&1; then pacman -Sy --noconfirm $missing ca-certificates; fi; fi',
+      ].join('\n');
+      await incusExec(body.container, prereq + '\n' + cfg.installCmds.join('\n'), 1800000, streamToLog(msg => send('log', { message: msg })));
       const installed = await isAppInstalled(body.container, cfg);
       send('done', { message: installed ? `${cfg.label} のインストールが完了しました` : `スクリプトは終了しましたが ${cfg.installDir} が見つかりません` });
     } catch (e) {
