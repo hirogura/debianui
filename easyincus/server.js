@@ -932,15 +932,6 @@ const server = http.createServer(async (req, res) => {
   // installCmds は対象コンテナ内で順に実行されるコマンド列（incus exec の作業ディレクトリは /root）。
   const APPS_FILE = path.join(__dirname, 'apps.json');
   const APP_REGISTRY = {
-    selfex: {
-      label: 'selfEx',
-      installDir: '/opt/selfex',
-      // systemd ユニット名。ユニットファイルはコンテナ本体のファイルシステムにあるため、
-      // スナップショット復元で正しく巻き戻る（インストール判定の主材料）。
-      service: 'selfex',
-      port: 3362,
-      installCmds: ['sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/hirogura/selfex/main/install-selfex1.sh)"']
-    },
     selfnote: {
       label: 'SelfNote',
       installDir: '/opt/selfnote',
