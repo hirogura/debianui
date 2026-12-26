@@ -1426,7 +1426,7 @@ app.post("/api/opencode/upgrade", async (req, res, next) => {
 });
 
 // ================= 一時SSH（agy などの OAuth 認証を手元 PC から行えるようにする） =================
-// 選択中の LXD コンテナ（未選択ならホスト）の sshd に対して、一時パスワードの設定と
+// 選択中の Incus コンテナ（未選択ならホスト）の sshd に対して、一時パスワードの設定と
 // パスワード認証・root ログインの一時有効化を行い、OFF で元に戻す。
 // ホストPCの場合はキーリング（D-Bus / Secret Service）を読み取れる環境変数設定も行う。
 // 状態はサーバー再起動後も保持する（ON のまま再起動しても復元対象を失わないように）。
@@ -1588,7 +1588,7 @@ async function sshTempGuideOn(target) {
       `  3) 手元PCのブラウザで認証 URL を開いて認証する\r\n` +
       `\r\n` +
       `認証完了後は「一時SSH」ボタンをもう一度押して OFF にしてください。\r\n` +
-      `コンテナに直接届かない場合（NAT配下など）は、ホスト側で sshd(22) を lxc config device proxy で転送してください。`
+      `コンテナに直接届かない場合（NAT配下など）は、ホスト側で sshd(22) を incus config device proxy で転送してください。`
     );
   }
 
@@ -3350,7 +3350,7 @@ app.delete("/api/github/repos/:id", async (req, res, next) => {
   }
 });
 
-// ================= コンテナ連携 (LXD / Docker) =================
+// ================= コンテナ連携 (Incus / Docker) =================
 // 現在「入っている」コンテナ。null ならホスト上で操作する。
 let containerCtx = null; // { name, runtime, shell }
 
@@ -3377,13 +3377,13 @@ function isOpencodeDesktopBin(bin) {
 }
 
 // 実行バイナリを PATH と既知の絶対パスから探す。systemd サービスでは PATH に /snap/bin が
-// 含まれないことがあるため、snap 版 lxc なども見つけられるようにする。
+// 含まれないことがあるため、snap 版 incus なども見つけられるようにする。
 // pathStr を渡すとその PATH で判定する（ターミナルは makeShellEnv の PATH で起動するため、
 // インストール済み判定もそれに合わせる）。
 function findBin(name, pathStr, extraHome) {
   const dirs = (pathStr || process.env.PATH || "").split(":").filter(Boolean);
   const candidates = dirs.map((d) => path.join(d, name));
-  if (name === "lxc") candidates.push("/snap/bin/lxc", "/usr/bin/lxc", "/usr/local/bin/lxc");
+  if (name === "incus") candidates.push("/snap/bin/incus", "/usr/bin/incus", "/usr/local/bin/incus");
   if (name === "docker") candidates.push("/usr/bin/docker", "/usr/local/bin/docker", "/snap/bin/docker");
   // opencode は ~/.opencode/bin にインストールされる（PATH に無くても検出できるようにしておく）
   if (name === "opencode") {
@@ -3437,7 +3437,7 @@ function findBin(name, pathStr, extraHome) {
 }
 
 function containerBin(runtime) {
-  const name = runtime === "docker" ? "docker" : "lxc";
+  const name = runtime === "docker" ? "docker" : "incus";
   return findBin(name) || name;
 }
 
@@ -3450,7 +3450,7 @@ const INSTALL_CMDS = {
       "[ -n \"${BASH_VERSION:-}\" ] && . \"$HOME/.bashrc\" >/dev/null 2>&1 || true; " +
       "if [ \"$(id -u)\" = \"0\" ] && [ -f /root/.opencode/bin/opencode ]; then cp -f /root/.opencode/bin/opencode /usr/local/bin/opencode 2>/dev/null && chmod 755 /usr/local/bin/opencode 2>/dev/null || true; fi; " +
       "opencode --version",
-  // freebuff / cline は npm グローバルインストール。npm / node が無い環境（LXD コンテナ等）でも
+  // freebuff / cline は npm グローバルインストール。npm / node が無い環境（Incus コンテナ等）でも
   // パッケージマネージャ（pacman / apt / apk / dnf / yum）から nodejs / npm を自動インストールしてから進める。
   // freebuff CLI は Node.js 18+ 必須のため、バージョンも確認する。
   freebuff:
@@ -3519,7 +3519,7 @@ const INSTALL_CMDS = {
 };
 
 // コンテナ内でコマンドを実行するための CLI 引数（tty: ターミナル用に疑似端末を割り当てる）
-// lxc exec / docker exec はデフォルトでホームディレクトリから起動するため、--cwd / を付けて
+// incus exec / docker exec はデフォルトでホームディレクトリから起動するため、--cwd / を付けて
 // コンテナ内のルートから起動する（エクスプローラのルートをコンテナ内の / に合わせる）。
 // あわせて BEACON_DATA_DIR を引き継がせる（コンテナ内で動く AI エージェントに記憶データ置き場を伝える）
 function containerExecArgs(runtime, name, tty) {
@@ -3586,24 +3586,24 @@ function runCmd(bin, args, timeoutMs) {
   });
 }
 
-// 稼働中のコンテナ一覧（LXD と Docker を併せて返す）。
+// 稼働中のコンテナ一覧（Incus と Docker を併せて返す）。
 // 失敗を握りつぶさず errors に積んで返す（フロントで理由を表示できるようにする）。
 async function listContainers() {
   const result = [];
   const errors = [];
-  const lxcBin = findBin("lxc");
-  if (lxcBin) {
+  const incusBin = findBin("incus");
+  if (incusBin) {
     try {
-      const out = await runCmd(lxcBin, ["list", "--format", "json"], 15000);
+      const out = await runCmd(incusBin, ["list", "--format", "json"], 15000);
       const arr = JSON.parse(out.toString("utf8") || "[]");
       for (const c of Array.isArray(arr) ? arr : []) {
-        if (c.status === "Running") result.push({ name: c.name, runtime: "lxd" });
+        if (c.status === "Running") result.push({ name: c.name, runtime: "incus" });
       }
     } catch (e) {
-      errors.push("LXD: " + e.message);
+      errors.push("Incus: " + e.message);
     }
   } else {
-    errors.push("LXD: lxc コマンドが見つかりません（PATH に /snap/bin を追加するか、LXD をインストールしてください）");
+    errors.push("Incus: incus コマンドが見つかりません（PATH に /snap/bin を追加するか、Incus をインストールしてください）");
   }
   const dockerBin = findBin("docker");
   if (dockerBin) {
@@ -3658,8 +3658,9 @@ app.get("/api/container/list", async (req, res, next) => {
 app.post("/api/container/select", async (req, res, next) => {
   try {
     const name = String((req.body && req.body.name) || "");
-    const runtime = String((req.body && req.body.runtime) || "");
-    if (!name || (runtime !== "lxd" && runtime !== "docker")) {
+    const runtimeRaw = String((req.body && req.body.runtime) || "");
+    const runtime = runtimeRaw === "lxd" ? "incus" : runtimeRaw;
+    if (!name || (runtime !== "incus" && runtime !== "docker")) {
       return res.status(400).json({ error: "name and runtime required" });
     }
     const found = (await listContainers()).containers.find((c) => c.name === name && c.runtime === runtime);
@@ -3881,7 +3882,7 @@ wss.on("connection", (ws, req) => {
     rec.conns.delete(ws);
   });
 
-  // ターミナルのプロセスを起動する（ホスト: シェルを直接 or setpriv 経由、コンテナ: lxc/docker exec 経由で起動）
+  // ターミナルのプロセスを起動する（ホスト: シェルを直接 or setpriv 経由、コンテナ: incus/docker exec 経由で起動）
   function spawnTermProc(dir, procCmd, procArgs, procUser) {
     const old = rec && rec.term;
     const cols = old ? old.cols : 100;

@@ -1,6 +1,10 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.7.2.3**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.7.2.4**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.7.2.4 の主な変更点
+
+- selfcode のコンテナボタンを LXD（lxc）から Incus（incus）対応に変更しました。稼働中コンテナの一覧・選択・ターミナル接続が Incus コンテナに対して動きます（旧クライアントの runtime=lxd も互換で受け付けます）。
 
 ## v.7.2.3 の主な変更点
 

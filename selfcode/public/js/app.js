@@ -2483,7 +2483,7 @@ const App = (() => {
     setEditorPanelVisible(els.editorHost.classList.contains("hidden"));
   }
 
-  // ---- コンテナ (LXD/Docker) ----
+  // ---- コンテナ (Incus/Docker) ----
   function updateContainerUI() {
     const btn = $("btn-container");
     // アイコンを残すためラベルの span だけを書き換える
