@@ -1,6 +1,6 @@
 # KonomiTV (DTV) on CachyOS / Arch — 注意点
 
-EasyLXD 本体のコンテナ操作 (作成・Tailscale・Docker・マウント・スナップショット・
+EasyIncus 本体のコンテナ操作 (作成・Tailscale・Docker・マウント・スナップショット・
 アプリインストール・DTV管理ダッシュボード) は、コンテナ内が Ubuntu のため
 CachyOS ホストでもそのまま動作します。
 

@@ -1,5 +1,5 @@
 {
-  "name": "easy-lxd",
+  "name": "easy-incus",
   "version": "3.0.3",
   "description": "",
   "main": "index.js",

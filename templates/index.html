@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">debian-UI<span class="logo-version">v.7.1.3</span></span>
+        <span class="logo-text">debian-UI<span class="logo-version">v.7.2.0</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -66,9 +66,9 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
         <span>selfcode</span>
       </li>
-      <li data-tab="easylxd">
+      <li data-tab="easyincus">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-        <span>Easy LXD</span>
+        <span>Easy Incus</span>
       </li>
       <li data-tab="vmmanager">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="12" y2="14"/></svg>
@@ -392,27 +392,27 @@
       </div>
     </section>
 
-    <!-- Easy LXD (この PC 専用 / debian-UI と同一ポートで内蔵) -->
-    <section id="tab-easylxd" class="tab-content">
+    <!-- Easy Incus (この PC 専用 / debian-UI と同一ポートで内蔵) -->
+    <section id="tab-easyincus" class="tab-content">
       <div class="terminal-header">
-        <h1>Easy LXD<span class="muted" style="font-size:0.8rem;margin-left:0.75rem;font-weight:400;">このPC専用 / 公開ポート追加なし</span></h1>
+        <h1>Easy Incus<span class="muted" style="font-size:0.8rem;margin-left:0.75rem;font-weight:400;">このPC専用 / 公開ポート追加なし</span></h1>
         <div class="btn-group">
-          <button class="btn btn-secondary" onclick="loadEasyLXDPage()" title="インストール状態を再確認します">
+          <button class="btn btn-secondary" onclick="loadEasyIncusPage()" title="インストール状態を再確認します">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>
             更新
           </button>
-          <button class="btn btn-secondary" onclick="updateEasyLXD()" title="このリポジトリの同梱ソースをインストール先へ反映します">
+          <button class="btn btn-secondary" onclick="updateEasyIncus()" title="このリポジトリの同梱ソースをインストール先へ反映します">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M4 20h16"/></svg>
             アップデート
           </button>
-          <button class="btn btn-secondary" onclick="window.open('/easylxd/', '_blank')" title="別タブで開きます">
+          <button class="btn btn-secondary" onclick="window.open('/easyincus/', '_blank')" title="別タブで開きます">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
             別タブで開く
           </button>
         </div>
       </div>
-      <div id="easylxd-status" class="status-msg"></div>
-      <div id="easylxd-container">
+      <div id="easyincus-status" class="status-msg"></div>
+      <div id="easyincus-container">
         <p class="muted">読み込み中<span class="spinner"></span></p>
       </div>
     </section>
@@ -791,7 +791,7 @@
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:0.35rem;margin-top:0.5rem;align-items:center;">
                 <span class="muted" style="font-size:0.75rem;">テンプレート:</span>
-                <button type="button" class="btn btn-secondary" onclick="addTimeshiftExcludePath('/home/*/workspace/easylxd/lxd-pool/**')" title="LXD コンテナのストレージを除外" style="padding:0.25rem 0.6rem;font-size:0.75rem;font-family:monospace;">~/workspace/easylxd/lxd-pool/**</button>
+                <button type="button" class="btn btn-secondary" onclick="addTimeshiftExcludePath('/home/*/workspace/easyincus/incus-pool/**')" title="Incus コンテナのストレージを除外" style="padding:0.25rem 0.6rem;font-size:0.75rem;font-family:monospace;">~/workspace/easyincus/incus-pool/**</button>
                 <button type="button" class="btn btn-secondary" onclick="addTimeshiftExcludePath('/home/*/workspace/vmmanager/vm/**')" title="仮想マシンのディスクイメージを除外" style="padding:0.25rem 0.6rem;font-size:0.75rem;font-family:monospace;">~/workspace/vmmanager/vm/**</button>
                 <button type="button" class="btn btn-secondary" onclick="addTimeshiftExcludePath('/root/.cache/**')" title="root のキャッシュを除外" style="padding:0.25rem 0.6rem;font-size:0.75rem;font-family:monospace;">/root/.cache/**</button>
               </div>

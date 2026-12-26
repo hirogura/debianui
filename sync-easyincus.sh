@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# debian-UI に同梱された Easy LXD ソースをインストール先へ反映する。
+# debian-UI に同梱された Easy Incus ソースをインストール先へ反映する。
 # node_modules は生成物のため保持する。
 set -euo pipefail
 
@@ -15,9 +15,9 @@ else
   TARGET_HOME="${TARGET_HOME:-$HOME}"
 fi
 
-SRC="$TARGET_HOME/workspace/debianui/debianui-main/easylxd"
-NEW_DEST="$TARGET_HOME/workspace/easylxd/easylxd-main"
-LEGACY_DEST="/opt/easy-lxd"
+SRC="$TARGET_HOME/workspace/debianui/debianui-main/easyincus"
+NEW_DEST="$TARGET_HOME/workspace/easyincus/easyincus-main"
+LEGACY_DEST="/opt/easy-incus"
 
 [[ -d "$SRC" ]] || { echo "同梱ソースが見つかりません: $SRC" >&2; exit 1; }
 if [[ -d "$NEW_DEST" ]]; then
@@ -25,11 +25,11 @@ if [[ -d "$NEW_DEST" ]]; then
 elif [[ -d "$LEGACY_DEST" ]]; then
   DEST="$LEGACY_DEST"
 else
-  echo "Easy LXD のインストール先が見つかりません。先にインストールしてください。" >&2
+  echo "Easy Incus のインストール先が見つかりません。先にインストールしてください。" >&2
   exit 1
 fi
 
 echo "同梱ソースを反映します: $SRC -> $DEST"
 tar -C "$SRC" --exclude='node_modules' -cf - . | tar -C "$DEST" -xf -
-systemctl restart easy-lxd.service
-echo "Easy LXD を反映し、サービスを再起動しました。"
+systemctl restart easy-incus.service
+echo "Easy Incus を反映し、サービスを再起動しました。"

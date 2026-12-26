@@ -1,6 +1,12 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.7.1.3**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.7.2.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.7.2.0 の主な変更点
+
+- 同梱の EasyLXD を EasyIncus に置き換えました。コンテナ基盤を LXD から Incus に変更し、Debian では apt 版 Incus を導入します (snap 不使用)。イメージは Incus 標準リモート `images:` から取得します。
+- コンテナ作成時の共有フォルダマウントは、過去資産のため `~/workspace/lxd-data` と `~/workspace/ctndata` の両方をマウントするようになりました (旧 `/opt/lxd-data`・`/opt/ctndata` がある環境ではそちらを優先)。
+- タブ・API・プロキシは `/easyincus/`、サービス名は `easy-incus` になりました。既存の LXD インスタンスは移行されないため、必要なデータは共有フォルダ経由で引き継いでください。
 
 ## v.7.1.3 の主な変更点
 
@@ -280,7 +286,7 @@ Webベースのサーバー管理ツール (現在のバージョン: **v.7.1.3*
 | Disk Manager | `diskmanager/` | `~/workspace/diskmanager/diskmanager-main` | 3361 | 右ペイン (`/diskmanager/` プロキシ) |
 | selfEx | `selfex/` | `~/workspace/selfex/selfex-main` | 3362 | 右ペイン (`/selfex/` プロキシ) |
 | VM Manager | `vmmanager/` | `~/workspace/vmmanager/vmmanager-main` | 8090 | 右ペイン (`/vmmanager/` プロキシ、noVNC 同梱) |
-| Easy LXD | `easylxd/` | `~/workspace/easylxd/easylxd-main` | 3329 | 右ペイン (`/easylxd/` プロキシ) |
+| Easy Incus | `easyincus/` | `~/workspace/easyincus/easyincus-main` | 3329 | 右ペイン (`/easyincus/` プロキシ) |
 | SelfRDP | `selfrdp/` | `~/workspace/selfrdp/selfrdp-main` | 7171 / 7172 (ループバックのみ) | 「リモート操作」タブに内蔵 |
 | Ventoy-UI | `ventoyui/` | `~/workspace/ventoyui/ventoyui-main` | 3363 | 別タブ (Tailscale Serve) |
 
@@ -291,7 +297,7 @@ Webベースのサーバー管理ツール (現在のバージョン: **v.7.1.3*
 | debian-UI の個人情報データ (fleet pins など) | `~/workspace/debianui/debianui-data/` |
 | selfcode の設定・メモ・beacon データ | `~/workspace/selfcode/data/` |
 | LXD 共有データ (コンテナへマウント) | `~/workspace/lxd-data/` |
-| LXD ストレージプール | `~/workspace/easylxd/lxd-pool/` |
+| Incus ストレージプール | `~/workspace/easyincus/incus-pool/` |
 | libvirt の default プール | `~/workspace/vmmanager/vm/` |
 | SelfRDP の接続先プロファイル | `~/workspace/selfrdp/selfrdp-data/` |
 | Ventoy ダウンロード先 | `~/workspace/ventoyui/ventoy/` |
@@ -446,7 +452,7 @@ sudo systemctl stop debianui
     ├── /diskmanager/    → Disk Manager (同梱、HTTP/SSE 中継)
     ├── /selfex/         → selfEx (同梱、HTTP/WebSocket 中継)
     ├── /vmmanager/      → VM Manager + noVNC (同梱、SSH WS/websockify 中継)
-    ├── /easylxd/        → Easy LXD (同梱、HTTP/SSE/WebSocket 中継)
+    ├── /easyincus/      → Easy Incus (同梱、HTTP/SSE/WebSocket 中継)
     ├── リモート操作     → SelfRDP (同梱、WASM 配信 / Gateway WebSocket 中継)
     └── VNCで接続        → VNC サーバー (127.0.0.1:5910、方式自動選択) / noVNC + WebSocket 中継
                           ※ どれも追加の公開ポートは不要

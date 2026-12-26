@@ -65,7 +65,7 @@ function switchTab(tab) {
   if (contentEl) {
     contentEl.classList.toggle(
       'embedded-app-active',
-      ['selfcode', 'diskmanager', 'selfex', 'vmmanager', 'easylxd'].includes(tab)
+      ['selfcode', 'diskmanager', 'selfex', 'vmmanager', 'easyincus'].includes(tab)
     );
   }
 
@@ -104,8 +104,8 @@ function switchTab(tab) {
     loadSelfexPage();
   } else if (tab === 'vmmanager') {
     loadVMManagerPage();
-  } else if (tab === 'easylxd') {
-    loadEasyLXDPage();
+  } else if (tab === 'easyincus') {
+    loadEasyIncusPage();
   } else if (tab === 'fleet') {
     loadFleetPage();
   }
@@ -2213,80 +2213,80 @@ function updateSelfcode() {
   sendToTerminal(cmd, 'selfcode のソースを反映します。完了後に selfcode タブの「更新」を押してください。');
 }
 
-// --- Easy LXD ---
-// --- Easy LXD (右ペイン内蔵 / 同一オリジン・同一ポート) ---
-// HTTP (SSE 含む) / ターミナル WebSocket は /easylxd/ 配下で中継するため、
+// --- Easy Incus ---
+// --- Easy Incus (右ペイン内蔵 / 同一オリジン・同一ポート) ---
+// HTTP (SSE 含む) / ターミナル WebSocket は /easyincus/ 配下で中継するため、
 // 別のポートや Tailscale serve の追加設定なしでそのまま利用できる。
-function showEasyLXDStatus(msg, type) {
-  const el = document.getElementById('easylxd-status');
+function showEasyIncusStatus(msg, type) {
+  const el = document.getElementById('easyincus-status');
   if (!el) return;
   el.className = type ? `status-msg show ${type}` : 'status-msg';
   el.textContent = msg || '';
 }
 
-async function loadEasyLXDPage() {
-  const container = document.getElementById('easylxd-container');
+async function loadEasyIncusPage() {
+  const container = document.getElementById('easyincus-container');
   if (!container) return;
   container.innerHTML = '<p class="muted">読み込み中<span class="spinner"></span></p>';
-  showEasyLXDStatus('', '');
+  showEasyIncusStatus('', '');
   try {
-    const resp = await fetch('/api/easylxd/status');
+    const resp = await fetch('/api/easyincus/status');
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
-    renderEasyLXD(data);
+    renderEasyIncus(data);
   } catch (e) {
     container.innerHTML = `<p class="muted">状態取得に失敗しました: ${escapeHtml(e.message)}</p>`;
   }
 }
 
-function renderEasyLXD(data) {
-  const container = document.getElementById('easylxd-container');
+function renderEasyIncus(data) {
+  const container = document.getElementById('easyincus-container');
   if (!container) return;
 
   if (!data.installed) {
     container.innerHTML = `
       <div class="stat-card" style="margin-bottom:1rem;">
         <div style="display:flex;align-items:center;gap:0.5rem;">
-          <span style="font-weight:600;">Easy LXD は未インストールです</span>
+          <span style="font-weight:600;">Easy Incus は未インストールです</span>
           <span class="badge badge-warn">未導入</span>
         </div>
         <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
-          Easy LXD (LXD コンテナ管理 UI) をこの PC に導入します。
+          Easy Incus (Incus コンテナ管理 UI) をこの PC に導入します。
           同梱ソースからインストールし、Tailscale の公開ポートは増やしません。
           インストールはターミナルで実行されるため、進捗やエラーを確認できます。
         </div>
         <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
-          <button class="btn btn-primary" onclick="installEasyLXD()">インストール</button>
+          <button class="btn btn-primary" onclick="installEasyIncus()">インストール</button>
         </div>
       </div>`;
     return;
   }
 
   if (!data.active) {
-    showEasyLXDStatus('Easy LXD サービスが停止しています。起動後に再度お試しください。', 'error');
+    showEasyIncusStatus('Easy Incus サービスが停止しています。起動後に再度お試しください。', 'error');
   }
-  container.innerHTML = '<iframe src="/easylxd/" class="selfcode-frame" title="Easy LXD"></iframe>';
+  container.innerHTML = '<iframe src="/easyincus/" class="selfcode-frame" title="Easy Incus"></iframe>';
 }
 
-function installEasyLXD() {
-  if (!confirm('Easy LXD をインストールしますか？\n\n'
+function installEasyIncus() {
+  if (!confirm('Easy Incus をインストールしますか？\n\n'
       + '・この debian-UI に同梱されたソースから導入します\n'
       + '・公開ポートは追加せず、debian-UI と同じポートで利用します\n'
       + '・処理はターミナルで実行されるため、進捗やエラーをその場で確認できます\n'
-      + '・完了後に Easy LXD タブの「更新」を押してください')) return;
+      + '・完了後に Easy Incus タブの「更新」を押してください')) return;
   const cmd = 'sudo env '
-      + 'EASYLXD_LOCAL_SRC="$HOME/workspace/debianui/debianui-main/easylxd" '
-      + 'EASYLXD_SKIP_SERVE=1 '
-      + 'bash "$HOME/workspace/debianui/debianui-main/easylxd/install-easylxd1.sh"';
-  sendToTerminal(cmd, 'Easy LXD のインストールをターミナルで実行します。エラーが出た場合はその場で対応してください。');
+      + 'EASYINCUS_LOCAL_SRC="$HOME/workspace/debianui/debianui-main/easyincus" '
+      + 'EASYINCUS_SKIP_SERVE=1 '
+      + 'bash "$HOME/workspace/debianui/debianui-main/easyincus/install-easyincus.sh"';
+  sendToTerminal(cmd, 'Easy Incus のインストールをターミナルで実行します。エラーが出た場合はその場で対応してください。');
 }
 
-function updateEasyLXD() {
-  if (!confirm('このリポジトリに同梱された Easy LXD ソースをインストール先へ反映しますか？\n\n'
+function updateEasyIncus() {
+  if (!confirm('このリポジトリに同梱された Easy Incus ソースをインストール先へ反映しますか？\n\n'
       + '・node_modules は保持されます\n'
-      + '・反映後に easy-lxd サービスを再起動します')) return;
-  const cmd = 'sudo bash "$HOME/workspace/debianui/debianui-main/sync-easylxd.sh"';
-  sendToTerminal(cmd, 'Easy LXD のソースを反映します。完了後に Easy LXD タブの「更新」を押してください。');
+      + '・反映後に easy-incus サービスを再起動します')) return;
+  const cmd = 'sudo bash "$HOME/workspace/debianui/debianui-main/sync-easyincus.sh"';
+  sendToTerminal(cmd, 'Easy Incus のソースを反映します。完了後に Easy Incus タブの「更新」を押してください。');
 }
 
 // --- VM Manager ---

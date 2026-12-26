@@ -19,15 +19,20 @@ function primaryHome() {
   }
 }
 const WORKSPACE = process.env.CACHY_WORKSPACE || path.join(primaryHome(), 'workspace');
-const LXD_POOL_DIR = process.env.LXD_POOL_DIR || path.join(WORKSPACE, 'easylxd', 'lxd-pool');
+const INCUS_POOL_DIR = process.env.INCUS_POOL_DIR || path.join(WORKSPACE, 'easyincus', 'incus-pool');
+// 過去資産のため共有フォルダは lxd-data と ctndata の両方を使う。
 const LXD_DATA_DIR = process.env.LXD_DATA_DIR || path.join(WORKSPACE, 'lxd-data');
+const CTN_DATA_DIR = process.env.CTN_DATA_DIR || path.join(WORKSPACE, 'ctndata');
 // コンテナ側にもホストと同じ絶対パスでマウントする (共有領域内のアプリから参照するため)。
 const CONTAINER_DATA_DIR = process.env.LXD_CONTAINER_DATA_DIR || LXD_DATA_DIR;
+const CONTAINER_CTN_DATA_DIR = process.env.CTN_CONTAINER_DATA_DIR || CTN_DATA_DIR;
 // 既存環境を壊さないための後方互換。新規環境では workspace 側だけが使われる。
-const LEGACY_LXD_POOL_DIR = '/opt/lxd-pool';
+const LEGACY_INCUS_POOL_DIR = '/opt/lxd-pool';
 const LEGACY_LXD_DATA_DIR = '/opt/lxd-data';
-function activePoolDir() { return fs.existsSync(LXD_POOL_DIR) ? LXD_POOL_DIR : LEGACY_LXD_POOL_DIR; }
+const LEGACY_CTN_DATA_DIR = '/opt/ctndata';
+function activePoolDir() { return fs.existsSync(INCUS_POOL_DIR) ? INCUS_POOL_DIR : LEGACY_INCUS_POOL_DIR; }
 function activeDataDir() { return fs.existsSync(LXD_DATA_DIR) ? LXD_DATA_DIR : LEGACY_LXD_DATA_DIR; }
+function activeCtnDataDir() { return fs.existsSync(CTN_DATA_DIR) ? CTN_DATA_DIR : LEGACY_CTN_DATA_DIR; }
 
 // 作成中の対話プロンプト（Tailscale 認証失敗時の選択）を待つための待機マップ。
 // promptId -> { resolve, timer }
@@ -45,25 +50,25 @@ function run(cmd, args = [], timeout = 120000, onData = null, env = undefined) {
   });
 }
 
-function lxc(...args) { return run('lxc', args); }
+function incus(...args) { return run('incus', args); }
 
-async function lxdApi(method, apiPath, body = null, etag = null) {
+async function incusApi(method, apiPath, body = null, etag = null) {
   const args = ['query', '--wait', '-X', method];
   if (etag) args.push('-H', `If-Match: ${etag}`);
   if (body) args.push('--data', JSON.stringify(body));
   args.push(apiPath);
-  const result = await run('lxc', args);
+  const result = await run('incus', args);
   return result.stdout ? JSON.parse(result.stdout) : {};
 }
 
-async function lxdGetInstance(name) {
-  const result = await run('lxc', ['query', '--wait', '--raw', `/1.0/instances/${name}?recursion=1`]);
+async function incusGetInstance(name) {
+  const result = await run('incus', ['query', '--wait', '--raw', `/1.0/instances/${name}?recursion=1`]);
   const data = JSON.parse(result.stdout);
   return data.metadata || data;
 }
 
-async function lxdUpdateInstance(name, updateFields) {
-  const inst = await lxdGetInstance(name);
+async function incusUpdateInstance(name, updateFields) {
+  const inst = await incusGetInstance(name);
   const payload = {
     devices: { ...(inst.devices || {}) },
     config: { ...(inst.config || {}) },
@@ -73,7 +78,7 @@ async function lxdUpdateInstance(name, updateFields) {
     stateful: inst.stateful || false
   };
   Object.assign(payload, updateFields);
-  return run('lxc', ['query', '--wait', '-X', 'PUT', '--data', JSON.stringify(payload), `/1.0/instances/${name}`]);
+  return run('incus', ['query', '--wait', '-X', 'PUT', '--data', JSON.stringify(payload), `/1.0/instances/${name}`]);
 }
 
 function parseBody(req, maxBytes = 1000000) {
@@ -110,7 +115,7 @@ function sseStart(res) {
 }
 
 // Tailscale IP (CGNAT 100.64.0.0/10) が tailscale0 に割り当てられているか。
-// lxc list の state.network を見るだけなので追加の exec は不要。
+// incus list の state.network を見るだけなので追加の exec は不要。
 function hasTailscaleIp(inst) {
   const net = inst.state && inst.state.network;
   const ts = net && net.tailscale0;
@@ -134,7 +139,7 @@ async function getDockerContainers() {
 }
 
 async function getInstances() {
-  const { stdout } = await lxc('list', '--format', 'json');
+  const { stdout } = await incus('list', '--format', 'json');
   return JSON.parse(stdout).map(c => {
     const cfg = c.config || {};
     return {
@@ -165,12 +170,12 @@ async function getSnapshots(container) {
   return (inst.snapshots || []).map(s => ({ name: s.name, created_at: s.created_at, size: s.size }));
 }
 
-async function lxcExec(name, script, timeout = 300000, onData = null, env = null) {
-  // env 指定時は lxc exec --env 経由でコンテナ内へ渡す（authkey 等のコマンドライン露出を避ける）。
+async function incusExec(name, script, timeout = 300000, onData = null, env = null) {
+  // env 指定時は incus exec --env 経由でコンテナ内へ渡す（authkey 等のコマンドライン露出を避ける）。
   const args = ['exec', name];
   for (const [k, v] of Object.entries(env || {})) args.push('--env', `${k}=${v}`);
   args.push('--', 'bash', '-euo', 'pipefail', '-c', script);
-  return run('lxc', args, timeout, onData);
+  return run('incus', args, timeout, onData);
 }
 
 // コマンドの標準出力/エラー出力を1行ずつ progress ログへ流すためのヘルパー。
@@ -192,29 +197,29 @@ function waitRunning(name, timeout = 30) {
   return new Promise(resolve => {
     let elapsed = 0;
     const iv = setInterval(async () => {
-      try { const { stdout } = await lxc('info', name); if (/Status:\s*RUNNING/.test(stdout)) { clearInterval(iv); resolve(); } } catch (e) {}
+      try { const { stdout } = await incus('info', name); if (/Status:\s*RUNNING/.test(stdout)) { clearInterval(iv); resolve(); } } catch (e) {}
       elapsed++; if (elapsed >= timeout) { clearInterval(iv); resolve(); }
     }, 1000);
   });
 }
 
 // waitRunning の停止版。スナップショットは停止状態で取る必要があるため、
-// `lxc stop` 直後に即 `lxc snapshot` すると競合して DB に記録されないまま
+// `incus stop` 直後に即 `incus snapshot` すると競合して DB に記録されないまま
 // btrfs 側だけ subvolume が残る孤立スナップショットになることがある
-// (vaio-cachy-lxd で実例あり)。STOPPED を確認してから次に進む。
+// (実例あり)。STOPPED を確認してから次に進む。
 function waitStopped(name, timeout = 30) {
   return new Promise(resolve => {
     let elapsed = 0;
     const iv = setInterval(async () => {
-      try { const { stdout } = await lxc('info', name); if (/Status:\s*STOPPED/.test(stdout)) { clearInterval(iv); resolve(true); return; } } catch (e) {}
+      try { const { stdout } = await incus('info', name); if (/Status:\s*STOPPED/.test(stdout)) { clearInterval(iv); resolve(true); return; } } catch (e) {}
       elapsed++; if (elapsed >= timeout) { clearInterval(iv); resolve(false); }
     }, 1000);
   });
 }
 
-// btrfs プールで LXD の DB に記録されない孤立スナップショット
-// (workspace/easylxd/lxd-pool/containers-snapshots/<name>/*) が残ると
-// `lxc delete` が "Cannot remove a volume that has snapshots" で失敗する。
+// btrfs プールで Incus の DB に記録されない孤立スナップショット
+// (workspace/easyincus/incus-pool/containers-snapshots/<name>/*) が残ると
+// `incus delete` が "Cannot remove a volume that has snapshots" で失敗する。
 // name は英数字・-_ のみを許可し、パス走査を防ぐ。
 function cleanupOrphanBtrfsSnapshots(name, log) {
   if (!/^[a-zA-Z0-9_-]+$/.test(name)) return [];
@@ -238,30 +243,30 @@ function cleanupOrphanBtrfsSnapshots(name, log) {
 
 async function deleteInstance(name) {
   if (!/^[a-zA-Z0-9_-]+$/.test(name)) throw new Error('コンテナ名が不正です');
-  try { await lxc('stop', name, '--force'); } catch (e) { if (!/already stopped|not running/i.test(e.message)) throw e; }
+  try { await incus('stop', name, '--force'); } catch (e) { if (!/already stopped|not running/i.test(e.message)) throw e; }
   await waitStopped(name, 15).catch(() => {});
   // DB 上のスナップショットを先に全削除する。1つでも残ると
   // "Cannot remove a volume that has snapshots" で削除が失敗するため。
   try {
-    const snaps = await lxdApi('GET', `/1.0/instances/${name}/snapshots`);
+    const snaps = await incusApi('GET', `/1.0/instances/${name}/snapshots`);
     const list = snaps.metadata || snaps || [];
     for (const s of list) {
       const snapName = typeof s === 'string' ? s.split('/').pop() : (s.name || '').split('/').pop();
       if (!snapName) continue;
-      await lxc('delete', `${name}/${snapName}`);
+      await incus('delete', `${name}/${snapName}`);
     }
   } catch (e) {
     if (!/not found|InstanceSnapshot not found|Instance not found/i.test(e.message)) throw e;
   }
   try {
-    await lxc('delete', name);
+    await incus('delete', name);
   } catch (e) {
     // DB には無いが btrfs 側に残った孤立スナップショットが原因の場合は
     // 除去してからリトライする。
     if (/has snapshots/i.test(e.message)) {
       const removed = cleanupOrphanBtrfsSnapshots(name);
       if (removed.length > 0) {
-        await lxc('delete', name);
+        await incus('delete', name);
         return;
       }
       throw new Error(`${e.message}（スナップショットが残っているため削除できません。UI のスナップショット欄を確認するか、ホストで btrfs subvolume list ${activePoolDir()} を確認してください）`);
@@ -270,7 +275,7 @@ async function deleteInstance(name) {
   }
 }
 
-// lxc info の Status: RUNNING はコンテナプロセスが起動したことしか示さず、
+// incus info の Status: RUNNING はコンテナプロセスが起動したことしか示さず、
 // systemd-resolved 等のネットワーク/DNS初期化が終わっている保証はない。
 // 起動直後に apt-get update / curl | sh を実行すると
 // "Could not resolve host" で失敗することがあるため、実際に名前解決込みの
@@ -278,7 +283,7 @@ async function deleteInstance(name) {
 async function waitNetworkReady(name, timeoutSec = 30) {
   for (let i = 1; i <= timeoutSec; i++) {
     try {
-      await lxcExec(name, 'curl -fsSL --max-time 3 https://get.docker.com -o /dev/null', 5000);
+      await incusExec(name, 'curl -fsSL --max-time 3 https://get.docker.com -o /dev/null', 5000);
       return { ok: true, waited: i };
     } catch (e) {}
     await new Promise(r => setTimeout(r, 1000));
@@ -292,48 +297,47 @@ let cachedImages = null;
 
 function getImages() {
   if (cachedImages) return cachedImages;
-  const debianImages = DEBIAN_VERSIONS.map(ver => ({ alias: `debian:${ver}`, description: `Debian ${ver}` }));
+  const debianImages = DEBIAN_VERSIONS.map(ver => ({ alias: `images:debian/${ver}`, description: `Debian ${ver}` }));
   return [...UBUNTU_VERSIONS.map(ver => {
     // 偶数年 .04 のみ LTS（26.04 / 24.04 / 22.04 / 20.04 / 18.04）。
     // 25.04 / 25.10 のような中間リリースに LTS と付けない。
     const major = parseInt(ver.split('.')[0], 10);
     const isLts = ver.endsWith('.04') && major % 2 === 0;
-    return { alias: `ubuntu:${ver}`, description: `Ubuntu ${ver}${isLts ? ' LTS' : ''}` };
+    return { alias: `images:ubuntu/${ver}`, description: `Ubuntu ${ver}${isLts ? ' LTS' : ''}` };
   }), ...debianImages];
 }
 
 async function refreshImages() {
-  const seen = new Set();
+  // Incus の標準リモート images: (images.linuxcontainers.org) から
+  // debian / ubuntu の通常版 alias (debian/trixie, ubuntu/24.04 等) を取得する。
   const images = [];
-  for (const remote of ['ubuntu:', 'debian:']) {
-    let raw;
-    try {
-      const { stdout } = await run('lxc', ['image', 'list', remote, '--format', 'json']);
-      raw = JSON.parse(stdout);
-    } catch (e) {
-      continue; // 片方のリモートが無くてももう一方は取得する
-    }
-    const distro = remote.replace(':', '');
+  try {
+    const { stdout } = await run('incus', ['image', 'list', 'images:', '--format', 'json'], 180000);
+    const raw = JSON.parse(stdout);
+    const seen = new Set();
     for (const img of raw) {
       if (img.architecture !== 'x86_64') continue;
       for (const alias of (img.aliases || [])) {
         const name = alias.name || '';
-        if (name.includes('/') || seen.has(remote + name)) continue;
-        seen.add(remote + name);
+        if (!/^(debian|ubuntu)\/[^/]+$/.test(name) || seen.has(name)) continue;
+        seen.add(name);
         const desc = ((img.properties && img.properties.description) || '').replace(/\s*\(release\)/, '').trim();
-        images.push({ alias: `${remote}${name}`, description: desc || `${distro} ${name}` });
+        images.push({ alias: `images:${name}`, description: desc || name });
       }
     }
+  } catch (e) {
+    // リモート取得に失敗したら既定候補リストを使う
+    return getImages();
   }
   images.sort((a, b) => { const va = a.alias.replace(/[^0-9.]/g, ''); const vb = b.alias.replace(/[^0-9.]/g, ''); return vb.localeCompare(va, undefined, { numeric: true }); });
-  cachedImages = images;
-  return images;
+  cachedImages = images.length ? images : getImages();
+  return cachedImages;
 }
 
-// CachyOS/Arch ではカーネル更新後に再起動せず `lxc launch` すると
+// CachyOS/Arch ではカーネル更新後に再起動せず `incus launch` すると
 // veth 作成に失敗する（実行中カーネルの /lib/modules が pacman で
 // 削除済みのため "Unknown device type" になる）。
-// LXD のエラーだけでは原因が分かりづらいため、事前に検出して
+// Incus のエラーだけでは原因が分かりづらいため、事前に検出して
 // 再起動を促すメッセージで失敗させる。
 async function checkHostVeth(log) {
   const { stdout: kver } = await run('uname', ['-r']);
@@ -341,7 +345,7 @@ async function checkHostVeth(log) {
     throw new Error(`ホストのカーネル (${kver}) 用モジュールが見つかりません。カーネル更新後に再起動していない可能性があります。ホストを再起動 (sudo reboot) してから再試行してください。`);
   }
   // veth が実際に作れるか試す。別要因（権限等）の失敗では警告に留め、
-  // 先に進んで LXD 側のエラーをそのまま出す。
+  // 先に進んで Incus 側のエラーをそのまま出す。
   // インターフェース名は15文字制限 (IFNAMSIZ) のため短くする。
   const a = `ev${process.pid}a`;
   const b = `ev${process.pid}b`;
@@ -358,7 +362,7 @@ async function checkHostVeth(log) {
 
 // コンテナ内で tailscaled を起動し、authkey で `tailscale up` 認証を行う。
 async function tailscaleAuthUp(name, authkey, log) {
-  await lxcExec(name, [
+  await incusExec(name, [
     'systemctl enable --now tailscaled',
     'for i in $(seq 1 30); do systemctl is-active --quiet tailscaled && break; sleep 1; done',
     'tailscale up --authkey="$TS_AUTHKEY"',
@@ -369,7 +373,7 @@ async function tailscaleAuthUp(name, authkey, log) {
 // コンテナ内で通常の `tailscale up`（対話ログイン）を行う。ログに表示される URL を
 // ブラウザで開いて認証が完了するまで待つため、タイムアウトを長め (15分) に取る。
 async function tailscaleLoginUp(name, log) {
-  await lxcExec(name, [
+  await incusExec(name, [
     'systemctl enable --now tailscaled',
     'for i in $(seq 1 30); do systemctl is-active --quiet tailscaled && break; sleep 1; done',
     'tailscale up',
@@ -377,31 +381,17 @@ async function tailscaleLoginUp(name, log) {
   ].join('\n'), 900000, streamToLog(log));
 }
 
-function isDebianHost() {
-  try { return /^ID=debian$/m.test(fs.readFileSync('/etc/os-release', 'utf8')); } catch { return false; }
-}
 
 async function createInstance(opts, progress, prompt) {
   const { name, image, update: doUpdate, tailscale, docker, mount, tailscaleAuthkey, snapTailscaleOK } = opts;
-  const isUbuntu = image.startsWith('ubuntu:') || image.startsWith('debian:'); // apt 系ゲスト (Ubuntu/Debian) は同じ初期設定で扱う
+  const isUbuntu = /^(images:)?(ubuntu|debian)[:/]/.test(image); // apt 系ゲスト (Ubuntu/Debian) は同じ初期設定で扱う
   const log = progress || (() => {});
 
   log('ホストのネットワーク機能(veth)を確認中...');
   await checkHostVeth(log);
   log('ホストのネットワーク機能(veth)を確認しました');
-  if (isDebianHost()) {
-    // Debian apt版LXD 5.0の生成するAppArmorプロファイルは、systemd 256以降が
-    // credentials用に使うuserns作成とmountを許可しておらず、そのまま起動すると
-    // コンテナ内のnetworkd/journald等が243/CREDENTIALSで失敗しIPv4が付かない。
-    // 起動前にraw.apparmorでその2つだけ許可するため init+設定+start に分ける。
-    log(`lxc init ${image} ${name} (Debian: raw.apparmor設定のためinit+start)`);
-    await run('lxc', ['init', image, name], 300000, streamToLog(log));
-    await lxc('config', 'set', name, 'raw.apparmor', 'userns,\nmount,');
-    await lxc('start', name);
-  } else {
-    log(`lxc launch ${image} ${name}`);
-    await run('lxc', ['launch', image, name], 300000, streamToLog(log));
-  }
+  log(`incus launch ${image} ${name}`);
+  await run('incus', ['launch', image, name], 300000, streamToLog(log));
   log('コンテナを起動中...');
   await waitRunning(name);
   log('起動完了');
@@ -412,27 +402,31 @@ async function createInstance(opts, progress, prompt) {
   if (isUbuntu && mount) {
     log(`${CONTAINER_DATA_DIR} マウント設定中...`);
     try {
-      await lxc('stop', name);
+      await incus('stop', name);
     } catch (e) {
       if (!/already stopped/i.test(e.message)) throw e;
     }
     // デバイス名 opt-lxd-data は既存コンテナとの互換のため変更しない。
-    await lxc('config', 'device', 'add', name, 'opt-lxd-data', 'disk', `source=${activeDataDir()}`, `path=${CONTAINER_DATA_DIR}`);
-    await lxc('config', 'set', name, 'raw.idmap', 'both 1000 1000');
-    // LXD の raw.idmap によりホスト側 root (UID 0) がコンテナ内 nobody にマッピングされ、
+    await incus('config', 'device', 'add', name, 'opt-lxd-data', 'disk', `source=${activeDataDir()}`, `path=${CONTAINER_DATA_DIR}`);
+    // ctndata も同じくマウントする (過去資産の共有フォルダ)。
+    try { fs.mkdirSync(activeCtnDataDir(), { recursive: true }); } catch (_) {}
+    await incus('config', 'device', 'add', name, 'opt-ctndata', 'disk', `source=${activeCtnDataDir()}`, `path=${CONTAINER_CTN_DATA_DIR}`);
+    await incus('config', 'set', name, 'raw.idmap', 'both 1000 1000');
+    // Incus の raw.idmap によりホスト側 root (UID 0) がコンテナ内 nobody にマッピングされ、
     // 共有領域の konomitv-backup に書き込めなくなる。事前に権限を緩和する。
     try {
       fs.mkdirSync(path.join(activeDataDir(), 'konomitv-backup'), { recursive: true });
       fs.chmodSync(path.join(activeDataDir(), 'konomitv-backup'), 0o777);
     } catch (_) {}
-    await lxc('start', name);
+    await incus('start', name);
     await waitRunning(name);
-    // コンテナ内の旧パス (/opt/lxd-data) を参照するアプリとの互換シンボリックリンクを用意する。
+    // コンテナ内の旧パス (/opt/lxd-data, /opt/ctndata) を参照するアプリとの互換シンボリックリンクを用意する。
     try {
-      await lxcExec(name, `[ -e /opt/lxd-data ] && [ ! -L /opt/lxd-data ] && rmdir /opt/lxd-data 2>/dev/null || true; [ -e /opt/lxd-data ] || ln -sfn ${CONTAINER_DATA_DIR} /opt/lxd-data`, 15000);
+      await incusExec(name, `[ -e /opt/lxd-data ] && [ ! -L /opt/lxd-data ] && rmdir /opt/lxd-data 2>/dev/null || true; [ -e /opt/lxd-data ] || ln -sfn ${CONTAINER_DATA_DIR} /opt/lxd-data`, 15000);
+      await incusExec(name, `[ -e /opt/ctndata ] && [ ! -L /opt/ctndata ] && rmdir /opt/ctndata 2>/dev/null || true; [ -e /opt/ctndata ] || ln -sfn ${CONTAINER_CTN_DATA_DIR} /opt/ctndata`, 15000);
     } catch (_) {}
     try {
-      const { stdout } = await lxcExec(name, `stat -c "%U:%G %a" ${CONTAINER_DATA_DIR} 2>&1 || echo "確認失敗"`);
+      const { stdout } = await incusExec(name, `stat -c "%U:%G %a" ${CONTAINER_DATA_DIR} 2>&1 || echo "確認失敗"`);
       log(`${CONTAINER_DATA_DIR} 確認: ${stdout}`);
     } catch (e) {
       log(`${CONTAINER_DATA_DIR} 確認できませんでした: ${e.message}`);
@@ -451,14 +445,14 @@ async function createInstance(opts, progress, prompt) {
   if (isUbuntu && doUpdate) {
     try {
       log('apt-get update && upgrade 実行中...');
-      await lxcExec(name, 'apt-get update && apt-get upgrade -y', 600000, streamToLog(log));
+      await incusExec(name, 'apt-get update && apt-get upgrade -y', 600000, streamToLog(log));
       log('アップデート完了');
     } catch (e) {
       log(`WARNING: アップデートに失敗しました（作成は継続します）: ${e.message}`);
     }
     try {
       log('タイムゾーンを JST (Asia/Tokyo) に設定中...');
-      await lxcExec(name, 'sudo timedatectl set-timezone Asia/Tokyo', 60000, streamToLog(log));
+      await incusExec(name, 'sudo timedatectl set-timezone Asia/Tokyo', 60000, streamToLog(log));
       log('タイムゾーン設定完了');
     } catch (e) {
       log(`WARNING: タイムゾーン設定に失敗しました（作成は継続します）: ${e.message}`);
@@ -467,7 +461,7 @@ async function createInstance(opts, progress, prompt) {
   if (isUbuntu && tailscale) {
     try {
       log('Tailscale インストール中...');
-      await lxcExec(name, 'curl -fsSL https://tailscale.com/install.sh | sh -s -- --no-autostart', 300000, streamToLog(log));
+      await incusExec(name, 'curl -fsSL https://tailscale.com/install.sh | sh -s -- --no-autostart', 300000, streamToLog(log));
       log('Tailscale インストール完了');
     } catch (e) {
       log(`WARNING: Tailscale インストールに失敗しました（作成は継続します）: ${e.message}`);
@@ -524,17 +518,17 @@ async function createInstance(opts, progress, prompt) {
   if (isUbuntu && docker) {
     log('Docker インストール準備中 (security.nesting)...');
     try {
-      await lxc('stop', name);
+      await incus('stop', name);
     } catch (e) {
       if (!/already stopped/i.test(e.message)) throw e;
     }
-    await lxc('config', 'set', name, 'security.nesting', 'true');
+    await incus('config', 'set', name, 'security.nesting', 'true');
     // overlay2 ストレージドライバがネストされたコンテナ内で正しく動くよう
     // mknod / setxattr のシステムコールをホスト側で代行する設定を追加。
     // security.nesting だけだと dockerd の起動が固まる/失敗するケースがある。
-    await lxc('config', 'set', name, 'security.syscalls.intercept.mknod', 'true');
-    await lxc('config', 'set', name, 'security.syscalls.intercept.setxattr', 'true');
-    await lxc('start', name);
+    await incus('config', 'set', name, 'security.syscalls.intercept.mknod', 'true');
+    await incus('config', 'set', name, 'security.syscalls.intercept.setxattr', 'true');
+    await incus('start', name);
     await waitRunning(name);
     log('ネットワーク疎通(DNS解決)を再確認中...');
     const netAfterNesting = await waitNetworkReady(name, 30);
@@ -546,14 +540,14 @@ async function createInstance(opts, progress, prompt) {
       // DEBIAN_FRONTEND / NEEDRESTART_MODE を明示しないと、Ubuntu 22.04+ の
       // needrestart が非TTY環境で対話待ちのままハングし、タイムアウトするまで
       // 何も進捗が出ない状態になることがあるため明示的に自動化する。
-      await lxcExec(
+      await incusExec(
         name,
         'export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1; curl -fsSL https://get.docker.com | sh',
         600000,
         streamToLog(log)
       );
       log('Docker ディレクトリ設定中...');
-      await lxcExec(name, `mkdir -p /opt/docker && if getent group docker >/dev/null 2>&1; then chown -R root:docker /opt/docker && chmod -R 775 /opt/docker; else chown -R root:root /opt/docker && chmod -R 755 /opt/docker; fi`, 300000, streamToLog(log));
+      await incusExec(name, `mkdir -p /opt/docker && if getent group docker >/dev/null 2>&1; then chown -R root:docker /opt/docker && chmod -R 775 /opt/docker; else chown -R root:root /opt/docker && chmod -R 755 /opt/docker; fi`, 300000, streamToLog(log));
       log('Docker インストール完了');
     } catch (e) {
       // Docker のインストールに失敗しても、既に完了しているマウント設定や
@@ -563,24 +557,24 @@ async function createInstance(opts, progress, prompt) {
   }
   // スナップショットは停止状態で取るため、停止 → スナップショット → 起動まで行う。
   // stop 直後に snapshot すると競合して DB 未記録の孤立 btrfs subvolume が残り、
-  // 後の `lxc delete` が "has snapshots" で失敗するため STOPPED を待ってから取る。
+  // 後の `incus delete` が "has snapshots" で失敗するため STOPPED を待ってから取る。
   // スナップショット失敗で作成全体を失敗扱いにしない（本体は既に作成済みのため警告に留める）。
   if (snapTailscaleOK) {
     log('スナップショット「TailscaleOK」を作成するためコンテナを停止中...');
     try {
-      await lxc('stop', name);
+      await incus('stop', name);
     } catch (e) {
       if (!/already stopped/i.test(e.message)) throw e;
     }
     await waitStopped(name, 30);
     try {
-      await lxc('snapshot', name, 'TailscaleOK', '--reuse');
+      await incus('snapshot', name, 'TailscaleOK', '--reuse');
       log('スナップショット「TailscaleOK」を作成しました');
     } catch (e) {
       log(`WARNING: スナップショット「TailscaleOK」の作成に失敗しました（作成は継続します）: ${e.message}`);
     }
     try {
-      await lxc('start', name);
+      await incus('start', name);
       await waitRunning(name);
       log('コンテナを起動しました');
     } catch (e) {
@@ -639,8 +633,8 @@ const server = http.createServer(async (req, res) => {
       if (action === 'delete') {
         await deleteInstance(name);
       }
-      else if (action === 'stop') await lxc('stop', name);
-      else await lxc(action, name);
+      else if (action === 'stop') await incus('stop', name);
+      else await incus(action, name);
       return json(res, 200, { ok: true, message: `${action} completed for ${name}` });
     } catch (e) { return json(res, 500, { error: e.message }); }
   }
@@ -739,8 +733,8 @@ const server = http.createServer(async (req, res) => {
       const newName = String(body.newName || '').trim();
       if (!newName) return json(res, 400, { error: 'newName is required' });
       if (!/^[a-zA-Z0-9_-]+$/.test(newName)) return json(res, 400, { error: 'newName は英数字と - _ のみ使用できます' });
-      await lxc('copy', srcName, newName, '--stateless');
-      await lxc('config', 'set', newName, 'raw.idmap', 'both 1000 1000'); await lxc('start', newName);
+      await incus('copy', srcName, newName, '--stateless');
+      await incus('config', 'set', newName, 'raw.idmap', 'both 1000 1000'); await incus('start', newName);
       return json(res, 200, { ok: true, message: `Cloned ${srcName} to ${newName}` });
     } catch (e) { return json(res, 500, { error: e.message }); }
   }
@@ -753,10 +747,10 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await parseBody(req);
       // コメント由来のスナップショット名は英数字・-_ のみに正規化する。
-      // '/' や '..' が混入すると `lxc delete <inst>/<snap>` のパス解釈が壊れるため。
+      // '/' や '..' が混入すると `incus delete <inst>/<snap>` のパス解釈が壊れるため。
       const safeComment = String(body.comment || '').trim().replace(/\s+/g, '-').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
       const snap = `snap-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}${safeComment ? '-' + safeComment : ''}`;
-      await lxc('snapshot', snapListMatch[1], snap);
+      await incus('snapshot', snapListMatch[1], snap);
       return json(res, 200, { ok: true, message: `Snapshot ${snap} created`, name: snap });
     } catch (e) { return json(res, 500, { error: e.message }); }
   }
@@ -765,33 +759,33 @@ const server = http.createServer(async (req, res) => {
   if (snapRestoreMatch && req.method === 'POST') {
     try {
       const [, instName, snapName] = snapRestoreMatch;
-      const snapRaw = await lxdApi('GET', `/1.0/instances/${instName}/snapshots/${snapName}`);
+      const snapRaw = await incusApi('GET', `/1.0/instances/${instName}/snapshots/${snapName}`);
       const snapMeta = snapRaw.metadata || snapRaw;
       const snapDevices = snapMeta.devices || {};
       const snapConfig = snapMeta.config || {};
 
       let wasRunning = false;
       try {
-        const { stdout } = await lxc('info', instName);
+        const { stdout } = await incus('info', instName);
         wasRunning = /Status:\s*RUNNING/.test(stdout);
       } catch (e) {}
 
       if (wasRunning) {
-        await lxc('stop', instName, '--force');
+        await incus('stop', instName, '--force');
       }
-      await lxc('restore', instName, snapName);
+      await incus('restore', instName, snapName);
 
-      const inst = await lxdGetInstance(instName);
+      const inst = await incusGetInstance(instName);
       const currentDevices = inst.devices || {};
       const currentConfig = inst.config || {};
       const needsUpdate = JSON.stringify(snapDevices) !== JSON.stringify(currentDevices)
                        || JSON.stringify(snapConfig) !== JSON.stringify(currentConfig);
       if (needsUpdate) {
-        await lxdUpdateInstance(instName, { devices: snapDevices, config: snapConfig });
+        await incusUpdateInstance(instName, { devices: snapDevices, config: snapConfig });
       }
 
       if (wasRunning) {
-        await lxc('start', instName);
+        await incus('start', instName);
       }
       return json(res, 200, { ok: true, message: `Restored ${instName} from ${snapName}` });
     } catch (e) { return json(res, 500, { error: e.message }); }
@@ -799,7 +793,7 @@ const server = http.createServer(async (req, res) => {
 
   const snapDeleteMatch = pathname.match(/^\/api\/instances\/([^/]+)\/snapshots\/([^/]+)$/);
   if (snapDeleteMatch && req.method === 'DELETE') {
-    try { await lxc('delete', `${snapDeleteMatch[1]}/${snapDeleteMatch[2]}`); return json(res, 200, { ok: true, message: `Deleted snapshot ${snapDeleteMatch[2]}` }); }
+    try { await incus('delete', `${snapDeleteMatch[1]}/${snapDeleteMatch[2]}`); return json(res, 200, { ok: true, message: `Deleted snapshot ${snapDeleteMatch[2]}` }); }
     catch (e) { return json(res, 500, { error: e.message }); }
   }
 
@@ -812,7 +806,7 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === '/api/gpus' && req.method === 'GET') {
     try {
-      const resources = await lxdApi('GET', '/1.0/resources?recursion=1');
+      const resources = await incusApi('GET', '/1.0/resources?recursion=1');
       const gpus = (resources.gpu || []).map(gpu => ({ pci: gpu.pci_address || '', desc: `${gpu.vendor || ''} ${gpu.product || ''}`.trim(), vendor: gpu.vendor || '', product: gpu.product || '', driver: gpu.driver || '', driverVersion: gpu.driver_version || '', numaNode: gpu.numa_node })).filter(g => g.pci);
       if (gpus.length === 0) {
         const { stdout } = await run('lspci', ['-Dnn']);
@@ -840,11 +834,11 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await parseBody(req);
       if (!body.pci) return json(res, 400, { error: 'pci address is required' });
-      const inst = await lxdGetInstance(name);
+      const inst = await incusGetInstance(name);
       const devices = inst.devices || {};
       let devName = 'gpu0'; let n = 0;
       while (devices[`gpu${n}`]) n++; devName = `gpu${n}`;
-      await lxdUpdateInstance(name, { devices: { ...devices, [devName]: { type: 'gpu', gputype: 'physical', pci: body.pci } } });
+      await incusUpdateInstance(name, { devices: { ...devices, [devName]: { type: 'gpu', gputype: 'physical', pci: body.pci } } });
       return json(res, 200, { ok: true, message: `GPU ${body.pci} added as ${devName}`, deviceName: devName });
     } catch (e) { return json(res, 500, { error: e.message }); }
   }
@@ -855,11 +849,11 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await parseBody(req);
       if (!body.deviceName) return json(res, 400, { error: 'deviceName is required' });
-      const inst = await lxdGetInstance(name);
+      const inst = await incusGetInstance(name);
       const devices = inst.devices || {};
       if (!devices[body.deviceName]) return json(res, 400, { error: `Device ${body.deviceName} not found` });
       const newDevices = { ...devices }; delete newDevices[body.deviceName];
-      await lxdUpdateInstance(name, { devices: newDevices });
+      await incusUpdateInstance(name, { devices: newDevices });
       return json(res, 200, { ok: true, message: `GPU device ${body.deviceName} removed` });
     } catch (e) { return json(res, 500, { error: e.message }); }
   }
@@ -878,14 +872,14 @@ const server = http.createServer(async (req, res) => {
       // コンテナのルート (/) へのマウントはコンテナを破壊するため拒否する。
       if (targetPath === '/') return json(res, 400, { error: 'コンテナ側パスに / (ルート) は指定できません' });
       let wasRunning = false;
-      try { const { stdout } = await lxc('info', name); wasRunning = /Status:\s*RUNNING/.test(stdout); } catch (e) {}
+      try { const { stdout } = await incus('info', name); wasRunning = /Status:\s*RUNNING/.test(stdout); } catch (e) {}
       // raw.idmap の変更は停止状態でしか適用できないため、稼働中は一旦停止する。
       // 終了後は自動で起動し直すので再起動確認は不要になる。
       let stoppedByUs = false;
       if (wasRunning) {
-        try { await lxc('stop', name); stoppedByUs = true; } catch (e) { if (!/already stopped/i.test(e.message)) throw e; }
+        try { await incus('stop', name); stoppedByUs = true; } catch (e) { if (!/already stopped/i.test(e.message)) throw e; }
       }
-      const inst = await lxdGetInstance(name);
+      const inst = await incusGetInstance(name);
       const devices = { ...(inst.devices || {}) };
       let devName = String(body.deviceName || '').trim();
       if (devName && !devices[devName]) devName = ''; // 編集指定だが既に削除済みの場合は新規扱い
@@ -904,11 +898,11 @@ const server = http.createServer(async (req, res) => {
       const has1000Map = idmapLines.some(l => l.split(/\s+/).filter(p => p === '1000').length >= 2);
       if (!has1000Map) {
         idmapLines.push('both 1000 1000');
-        await lxc('config', 'set', name, 'raw.idmap', idmapLines.join('\n'));
+        await incus('config', 'set', name, 'raw.idmap', idmapLines.join('\n'));
       }
-      await lxdUpdateInstance(name, { devices });
+      await incusUpdateInstance(name, { devices });
       if (stoppedByUs) {
-        await lxc('start', name);
+        await incus('start', name);
         await waitRunning(name);
       }
       return json(res, 200, { ok: true, message: `${source} → ${targetPath} をデバイス ${devName} として設定しました`, deviceName: devName, running: stoppedByUs ? false : wasRunning });
@@ -922,12 +916,12 @@ const server = http.createServer(async (req, res) => {
       const body = await parseBody(req);
       if (!body.deviceName) return json(res, 400, { error: 'deviceName is required' });
       let wasRunning = false;
-      try { const { stdout } = await lxc('info', name); wasRunning = /Status:\s*RUNNING/.test(stdout); } catch (e) {}
-      const inst = await lxdGetInstance(name);
+      try { const { stdout } = await incus('info', name); wasRunning = /Status:\s*RUNNING/.test(stdout); } catch (e) {}
+      const inst = await incusGetInstance(name);
       const devices = inst.devices || {};
       if (!devices[body.deviceName] || devices[body.deviceName].type !== 'disk') return json(res, 404, { error: `Disk device ${body.deviceName} not found` });
       const newDevices = { ...devices }; delete newDevices[body.deviceName];
-      await lxdUpdateInstance(name, { devices: newDevices });
+      await incusUpdateInstance(name, { devices: newDevices });
       return json(res, 200, { ok: true, message: `マウントデバイス ${body.deviceName} を取り外しました`, running: wasRunning });
     } catch (e) { return json(res, 500, { error: e.message }); }
   }
@@ -935,7 +929,7 @@ const server = http.createServer(async (req, res) => {
   // --- アプリ一覧 ---
   // 登録情報は apps.json に永続化する（ランタイムデータのためリポジトリ外管理）。
   // アプリの追加は APP_REGISTRY にエントリを足すだけでよい。
-  // installCmds は対象コンテナ内で順に実行されるコマンド列（lxc exec の作業ディレクトリは /root）。
+  // installCmds は対象コンテナ内で順に実行されるコマンド列（incus exec の作業ディレクトリは /root）。
   const APPS_FILE = path.join(__dirname, 'apps.json');
   const APP_REGISTRY = {
     selfex: {
@@ -1267,7 +1261,7 @@ const server = http.createServer(async (req, res) => {
   //
   // インストール先のディレクトリ (installDir) だけでは判定できないアプリがある。
   // 共有データ領域 (CONTAINER_DATA_DIR) はホストと共有する領域としてコンテナにマウントされており、
-  // スナップショット復元 (lxc restore) で巻き戻らない。そのため installDir が
+  // スナップショット復元 (incus restore) で巻き戻らない。そのため installDir が
   // 共有領域配下にある selfmark / SPW は、復元後もディレクトリが残っており
   // 「インストール済み」と誤判定されてインストールボタンが出なくなる。
   //
@@ -1279,7 +1273,7 @@ const server = http.createServer(async (req, res) => {
       if (cfg.installDir) checks.push(`test -d ${cfg.installDir}`);
       if (cfg.service) checks.push(`test -f /etc/systemd/system/${cfg.service}.service`);
       if (!checks.length) return false;
-      await lxcExec(name, checks.join('\n'), 15000);
+      await incusExec(name, checks.join('\n'), 15000);
       return true;
     } catch (e) { return false; }
   }
@@ -1288,7 +1282,7 @@ const server = http.createServer(async (req, res) => {
   // tailnet ドメインは環境ごとに異なるためクライアント側へは生成済み URL のみ返す。
   async function getTailscaleDnsName(name) {
     try {
-      const { stdout } = await lxcExec(name, 'tailscale status --json', 15000);
+      const { stdout } = await incusExec(name, 'tailscale status --json', 15000);
       const ts = JSON.parse(stdout);
       return ((((ts || {}).Self || {}).DNSName) || '').replace(/\.$/, '');
     } catch (e) { return ''; }
@@ -1377,7 +1371,7 @@ const server = http.createServer(async (req, res) => {
       await getInstance(body.container);
       send('log', { message: `=== ${body.container} へ ${cfg.label} をインストール開始 ===` });
       cfg.installCmds.forEach(l => send('log', { message: `$ ${l}` }));
-      await lxcExec(body.container, cfg.installCmds.join('\n'), 1800000, streamToLog(msg => send('log', { message: msg })));
+      await incusExec(body.container, cfg.installCmds.join('\n'), 1800000, streamToLog(msg => send('log', { message: msg })));
       const installed = await isAppInstalled(body.container, cfg);
       send('done', { message: installed ? `${cfg.label} のインストールが完了しました` : `スクリプトは終了しましたが ${cfg.installDir} が見つかりません` });
     } catch (e) {
@@ -1408,7 +1402,7 @@ const server = http.createServer(async (req, res) => {
   ].join('\n');
   // tuner-lxd.sh の対話プロンプト (read) を横取りし、あらかじめ用意した回答キューから
   // 1行ずつ返すランナー。stdin を /dev/null に保って実行することで、回答ファイルを
-  // 標準入力に流す方式で起きていた「残りの回答行が lxc コマンドの YAML 設定入力と
+  // 標準入力に流す方式で起きていた「残りの回答行が incus コマンドの YAML 設定入力と
   // して解釈される」問題 (api.InstancePut unmarshal エラー) を防ぐ。
   const DTV_RUNNER_B64 = Buffer.from([
     '#!/bin/bash',
@@ -1452,7 +1446,7 @@ const server = http.createServer(async (req, res) => {
         // DTV管理ダッシュボードのインストール済み判定は /opt/dtv-manage の有無。
         // 稼働中コンテナのみ確認（停止中は exec できないため false）。
         if (inst && inst.status === 'Running') {
-          try { await lxcExec(name, 'test -d /opt/dtv-manage', 15000); manageInstalled = true; } catch (e) {}
+          try { await incusExec(name, 'test -d /opt/dtv-manage', 15000); manageInstalled = true; } catch (e) {}
         }
       }
       return json(res, 200, { container: name, exists, manageInstalled });
@@ -1488,8 +1482,10 @@ const server = http.createServer(async (req, res) => {
       send('log', { message: '=== KonomiTV セットアップ (1/4): px4_drv ドライバのインストール ===' });
       const script = [
         'set -euo pipefail',
-        '# snap 版 lxc が /snap/bin にある環境 (Ubuntu) 向けに PATH を通す (存在しない環境では無害)',
+        '# snap 版 incus が /snap/bin にある環境 (Ubuntu) 向けに PATH を通す (存在しない環境では無害)',
         '[ -d /snap/bin ] && export PATH="/snap/bin:$PATH"',
+        // tuner-lxd.sh 等の外部スクリプトは lxc コマンド前提のため incus への互換シムを通す
+        'SHIM=$(mktemp -d /tmp/easyincus-shim.XXXXXXXX); ln -s "$(command -v incus)" "$SHIM/lxc"; export PATH="$SHIM:$PATH"',
         // systemd 経由の起動では HOME が未設定のため /root にフォールバックする。
         'DTV_DIR="${HOME:-/root}/dtv"',
         'if [ -d "$DTV_DIR/.git" ]; then',
@@ -1511,9 +1507,9 @@ const server = http.createServer(async (req, res) => {
         'fi',
         'echo "使用スクリプト: $DTV_SCRIPT"',
         'test -f "$DTV_SCRIPT" || { echo "ERROR: $DTV_SCRIPT がリポジトリに見つかりません"; exit 1; }',
-        'STAGE=$(mktemp /tmp/easylxd-dtv-stage1.XXXXXXXX.sh)',
-        'RUNNER=$(mktemp /tmp/easylxd-dtv-runner.XXXXXXXX.sh)',
-        'ANSWERS=$(mktemp /tmp/easylxd-dtv-answer.XXXXXXXX.txt)',
+        'STAGE=$(mktemp /tmp/easyincus-dtv-stage1.XXXXXXXX.sh)',
+        'RUNNER=$(mktemp /tmp/easyincus-dtv-runner.XXXXXXXX.sh)',
+        'ANSWERS=$(mktemp /tmp/easyincus-dtv-answer.XXXXXXXX.txt)',
         'chmod 600 "$ANSWERS"',
         "trap 'rm -f \"$STAGE\" \"$RUNNER\" \"$ANSWERS\"' EXIT",
         `awk '${DTV_AWK_STAGE1}' "$DTV_SCRIPT" > "$STAGE"`,
@@ -1555,12 +1551,14 @@ const server = http.createServer(async (req, res) => {
       send('log', { message: `=== KonomiTV セットアップ (2/4): コンテナ '${name}' の作成 ===` });
       const script = [
         'set -euo pipefail',
-        '# snap 版 lxc が /snap/bin にある環境 (Ubuntu) 向けに PATH を通す (存在しない環境では無害)',
+        '# snap 版 incus が /snap/bin にある環境 (Ubuntu) 向けに PATH を通す (存在しない環境では無害)',
         '[ -d /snap/bin ] && export PATH="/snap/bin:$PATH"',
+        // tuner-lxd.sh 等の外部スクリプトは lxc コマンド前提のため incus への互換シムを通す
+        'SHIM=$(mktemp -d /tmp/easyincus-shim.XXXXXXXX); ln -s "$(command -v incus)" "$SHIM/lxc"; export PATH="$SHIM:$PATH"',
         // systemd 経由の起動では HOME が未設定のため /root にフォールバックする。
         'DTV_DIR="${HOME:-/root}/dtv"',
         // ホスト OS に合ったスクリプトを使う (driver ステップと同じ選択)。
-        // コンテナ作成以降は LXD 操作のため OS 非依存だが、スクリプト側の
+        // コンテナ作成以降は Incus 操作のため OS 非依存だが、スクリプト側の
         // 前提チェック (セクション0) が OS 別になっているため合わせる。
         'if command -v pacman >/dev/null 2>&1; then',
         '  DTV_SCRIPT="tuner-lxd-cachyos.sh"',
@@ -1579,16 +1577,16 @@ const server = http.createServer(async (req, res) => {
         'fi',
         'echo "使用スクリプト: $DTV_SCRIPT"',
         'cd "$DTV_DIR"',
-        // カーネル更新後の未再起動では veth が作れず lxc launch が eth0 開始エラーになる。
+        // カーネル更新後の未再起動では veth が作れず incus launch が eth0 開始エラーになる。
         // 外部スクリプトの cryptic な失敗の前に分かりやすいメッセージで止める。
         'KVER="$(uname -r)"',
         'if [ ! -d "/lib/modules/$KVER" ]; then',
         '  echo "ERROR: 実行中カーネル ($KVER) 用のモジュールが見つかりません。カーネル更新後に再起動していない可能性があります。ホストを再起動 (sudo reboot) してから再試行してください。"',
         '  exit 1',
         'fi',
-        'STAGE=$(mktemp /tmp/easylxd-dtv-stage2.XXXXXXXX.sh)',
-        'RUNNER=$(mktemp /tmp/easylxd-dtv-runner.XXXXXXXX.sh)',
-        'ANSWERS=$(mktemp /tmp/easylxd-dtv-answer.XXXXXXXX.txt)',
+        'STAGE=$(mktemp /tmp/easyincus-dtv-stage2.XXXXXXXX.sh)',
+        'RUNNER=$(mktemp /tmp/easyincus-dtv-runner.XXXXXXXX.sh)',
+        'ANSWERS=$(mktemp /tmp/easyincus-dtv-answer.XXXXXXXX.txt)',
         'chmod 600 "$ANSWERS"',
         "trap 'rm -f \"$STAGE\" \"$RUNNER\" \"$ANSWERS\"' EXIT",
         `awk '${DTV_AWK_STAGE2}' "$DTV_SCRIPT" > "$STAGE"`,
@@ -1605,7 +1603,7 @@ const server = http.createServer(async (req, res) => {
         '} > "$ANSWERS"',
         'echo "--- コンテナ作成・マウント・Tailscale・スナップショット設定 ---"',
         'DTV_ANSWERS="$ANSWERS" DTV_STAGE="$STAGE" bash "$RUNNER" < /dev/null',
-        // LXD の raw.idmap "both 1000 1000" によりホスト側 root (UID 0) が
+        // Incus の raw.idmap "both 1000 1000" によりホスト側 root (UID 0) が
         // コンテナ内 nobody にマッピングされ、バックアップ先に書き込めなくなる。
         // tuner-lxd.sh が作成する共有領域の konomitv-backup の権限を緩和する。
         `chmod 777 ${CONTAINER_DATA_DIR}/konomitv-backup 2>/dev/null || true`,
@@ -1621,7 +1619,7 @@ const server = http.createServer(async (req, res) => {
       });
       try {
         send('log', { message: 'タイムゾーンを JST (Asia/Tokyo) に設定中...' });
-        await lxcExec(name, 'sudo timedatectl set-timezone Asia/Tokyo', 60000, streamToLog(msg => send('log', { message: msg }), ''));
+        await incusExec(name, 'sudo timedatectl set-timezone Asia/Tokyo', 60000, streamToLog(msg => send('log', { message: msg }), ''));
         send('log', { message: 'タイムゾーン設定完了' });
       } catch (e) {
         send('log', { message: `WARNING: タイムゾーン設定に失敗しました（作成は継続します）: ${e.message}` });
@@ -1647,8 +1645,8 @@ const server = http.createServer(async (req, res) => {
       if (inst.status !== 'Running') throw new Error(`コンテナ ${container} が停止しています`);
       send('log', { message: `=== KonomiTV セットアップ (4/4): ${container} に DTV管理ダッシュボードをインストール ===` });
       const cmd = `bash <(curl -fsSL ${DTV_MANAGE_URL})`;
-      send('log', { message: `$ lxc exec ${container} -- bash -c "${cmd}"` });
-      await lxcExec(container, cmd, 1800000, streamToLog(msg => send('log', { message: msg })));
+      send('log', { message: `$ incus exec ${container} -- bash -c "${cmd}"` });
+      await incusExec(container, cmd, 1800000, streamToLog(msg => send('log', { message: msg })));
       send('done', { message: `DTV管理ダッシュボードのインストール完了 — 「DTV管理」ボタンが http://${container}/ へのリンクに変わりました` });
     } catch (e) {
       send('error', { error: e.message });
@@ -1692,7 +1690,7 @@ const server = http.createServer(async (req, res) => {
         `mkdir -p ${CONTAINER_DATA_DIR}/konomitv-backup`,
         `cp -a "$SRC"/. ${CONTAINER_DATA_DIR}/konomitv-backup/`,
         // コンテナ内から書き込めるよう作成時と同じ権限に揃える。
-        // LXD の非特権コンテナではコンテナ内 root がホスト上 1000000 と表示されるため、
+        // Incus の非特権コンテナではコンテナ内 root がホスト上 1000000 と表示されるため、
         // バックアップをコンテナが作成した場合と同じ所有権 (1000000:1000000) に合わせる。
         `chmod 777 ${CONTAINER_DATA_DIR}/konomitv-backup`,
         `chown -R 1000000:1000000 ${CONTAINER_DATA_DIR}/konomitv-backup`,
@@ -1715,20 +1713,17 @@ const server = http.createServer(async (req, res) => {
     const [, name] = securityMatch;
     try {
       const body = await parseBody(req);
-      const lxdKey = SECURITY_KEYS[body.key];
-      if (!lxdKey) return json(res, 400, { error: 'key must be one of: nesting, privileged' });
+      const incusKey = SECURITY_KEYS[body.key];
+      if (!incusKey) return json(res, 400, { error: 'key must be one of: nesting, privileged' });
       if (typeof body.enabled !== 'boolean') return json(res, 400, { error: 'enabled must be a boolean' });
       // 特権設定は次回起動時から反映されるため、起動中の場合は再起動を促すメッセージを返す。
       let wasRunning = false;
-      try { const { stdout } = await lxc('info', name); wasRunning = /Status:\s*RUNNING/.test(stdout); } catch (e) {}
-      if (body.enabled) await lxc('config', 'set', name, lxdKey, 'true');
-      else await lxc('config', 'unset', name, lxdKey);
-      return json(res, 200, { ok: true, message: `${lxdKey} ${body.enabled ? 'allowed' : 'denied'} for ${name}`, running: wasRunning });
+      try { const { stdout } = await incus('info', name); wasRunning = /Status:\s*RUNNING/.test(stdout); } catch (e) {}
+      if (body.enabled) await incus('config', 'set', name, incusKey, 'true');
+      else await incus('config', 'unset', name, incusKey);
+      return json(res, 200, { ok: true, message: `${incusKey} ${body.enabled ? 'allowed' : 'denied'} for ${name}`, running: wasRunning });
     } catch (e) { return json(res, 500, { error: e.message }); }
   }
-
-  const SETUP_SCRIPT_URL = 'https://raw.githubusercontent.com/hirogura/easylxd/main/lxd-setup.sh';
-  const APP_TARBALL_URL = 'https://github.com/hirogura/easylxd/archive/refs/heads/main.tar.gz';
 
   if (pathname === '/api/server/update/stream' && req.method === 'POST') {
     res.writeHead(200, {
@@ -1739,57 +1734,33 @@ const server = http.createServer(async (req, res) => {
     });
     res.write(':\n\n');
     const send = (evt, data) => { try { res.write(`event: ${evt}\ndata: ${JSON.stringify(data)}\n\n`); } catch (e) {} };
-    // 一時ファイル名は mktemp でランダム生成し、多重実行やシンボリックリンク攻撃を防ぐ。
-    // snap 版 lxc が /snap/bin にある環境 (Ubuntu) 向けに PATH を通す
-    // (存在しない環境では無害。systemd 経由起動時に snap コマンドが
-    // PATH 外になるケースがあるための措置)。
+    // 本体ソースの更新は debian-UI 側の「反映」(sync-easyincus.sh) で行う。
+    // ここでは同梱 incus-setup.sh の再実行 (--skip-pool) と依存更新だけを行う。
     const script = [
       'set -euo pipefail',
-      '[ -d /snap/bin ] && export PATH="/snap/bin:$PATH"',
-      'TMP=$(mktemp /tmp/lxd-setup.XXXXXXXX.sh)',
-      'APP=$(mktemp /tmp/easylxd-app.XXXXXXXX.tar.gz)',
-      'trap \'rm -f "$TMP" "$APP"\' EXIT',
-      `curl -fsSL -o "$TMP" ${SETUP_SCRIPT_URL}`,
-      'chmod +x "$TMP"',
-      // --skip-pool: サーバアップデート時はプール関連の処理をスキップする。
-      // default プールが workspace 配下以外の環境でスクリプトを再実行すると
-      // 既存プールの削除・再作成が走ってエラーになるため（初回インストール時のみ変更する）。
-      // lxd-setup.sh 自体が OS 判別 (snap / pacman) を行うため、ここでの分岐は不要。
-      '"$TMP" --skip-pool',
-      `echo "EasyLXD 本体を最新版に更新中... (${APP_TARBALL_URL})"`,
-      `curl -fsSL -o "$APP" ${APP_TARBALL_URL}`,
-      // tarball が正規のアプリ内容か検証してから展開する
-      // (リポジトリ未push時などの不完全な tarball による破壊を防ぐ)。
-      'tar -tzf "$APP" | grep -q "server.js" || { echo "ERROR: tarball に server.js が含まれていません。リポジトリの push 状態を確認してください"; exit 1; }',
-      // インストーラと同じく tarball を展開して上書きする。
-      // 実行中の server.js はメモリ上で動き続けるため差し替えは安全。
-      `tar -xzf "$APP" --strip-components=1 -C '${__dirname}'`,
-      // npm 12+ では install scripts がブロックされるため承認を維持する。
-      // (古い npm では install-scripts コマンドが無いため失敗しても無視する)
+      `bash '${__dirname}/incus-setup.sh' --skip-pool`,
       `cd '${__dirname}' && npm install-scripts approve node-pty >/dev/null 2>&1 || true`,
-      // 依存が変わっていない場合は即終了する。node-pty の再ビルドも不要。
       `cd '${__dirname}' && npm install --omit=dev --no-audit --no-fund`
     ].join('\n');
     try {
-      send('log', { message: `最新のセットアップスクリプトをダウンロード中... (${SETUP_SCRIPT_URL})` });
+      send('log', { message: 'Incus セットアップを再実行中...' });
       await run('bash', ['-c', script], 1800000, streamToLog(msg => send('log', { message: msg }), ''));
-      send('done', { message: 'アップデート完了 — EasyLXD サービスを再起動します' });
+      send('done', { message: 'アップデート完了 — EasyIncus サービスを再起動します' });
     } catch (e) {
       send('error', { error: e.message });
     }
     res.end();
-    // SSE 応答をクライアントへ返しきってから再起動する（再起動ボタンと同じ detached 手順）。
     setTimeout(() => {
-      try { const c = spawn('systemctl', ['restart', 'easy-lxd'], { stdio: 'ignore', detached: true }); c.unref(); } catch (e) {}
+      try { const c = spawn('systemctl', ['restart', 'easy-incus'], { stdio: 'ignore', detached: true }); c.unref(); } catch (e) {}
     }, 2000);
     return;
   }
 
   if (pathname === '/api/server/reboot' && req.method === 'POST') {
     setTimeout(() => {
-      try { const c = spawn('systemctl', ['restart', 'easy-lxd'], { stdio: 'ignore', detached: true }); c.unref(); } catch (e) {}
+      try { const c = spawn('systemctl', ['restart', 'easy-incus'], { stdio: 'ignore', detached: true }); c.unref(); } catch (e) {}
     }, 500);
-    return json(res, 200, { ok: true, message: 'EasyLXD service restart scheduled' });
+    return json(res, 200, { ok: true, message: 'EasyIncus service restart scheduled' });
   }
 
   const termResetMatch = pathname.match(/^\/api\/terminal\/reset\/(.+)$/);
@@ -1869,7 +1840,7 @@ wss.on('connection', (ws, req) => {
   } else {
     let term;
     try {
-      term = pty.spawn('lxc', ptyArgs, {
+      term = pty.spawn('incus', ptyArgs, {
         name: 'xterm-256color',
         cols, rows,
         cwd: process.env.HOME || '/root',
@@ -1921,4 +1892,4 @@ wss.on('connection', (ws, req) => {
   ws.on('error', removeClient);
 });
 
-server.listen(PORT, '127.0.0.1', () => { console.log(`Easy LXD UI running on http://127.0.0.1:${PORT} (Tailscale Serve経由でのみ外部公開)`); });
+server.listen(PORT, '127.0.0.1', () => { console.log(`Easy Incus UI running on http://127.0.0.1:${PORT} (Tailscale Serve経由でのみ外部公開)`); });

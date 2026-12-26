@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.7.1.3")
+app = FastAPI(title="debian-UI", version="v.7.2.0")
 
 
 class CrossSiteGuardMiddleware:
@@ -2040,12 +2040,12 @@ VMMANAGER_LEGACY_DIR = Path("/opt/vm-manage")
 VMMANAGER_UPSTREAM = f"http://127.0.0.1:{VMMANAGER_PORT}"
 VMMANAGER_PREFIX = "/vmmanager"
 
-# --- Easy LXD: 別ポートを公開せず debian-UI と同一オリジンで右ペインに埋め込む ---
-EASYLXD_PORT = int(os.environ.get("EASYLXD_PORT", "3329"))
-EASYLXD_DIR = Path(get_primary_user()[1]) / "workspace" / "easylxd" / "easylxd-main"
-EASYLXD_LEGACY_DIR = Path("/opt/easy-lxd")
-EASYLXD_UPSTREAM = f"http://127.0.0.1:{EASYLXD_PORT}"
-EASYLXD_PREFIX = "/easylxd"
+# --- Easy Incus: 別ポートを公開せず debian-UI と同一オリジンで右ペインに埋め込む ---
+EASYINCUS_PORT = int(os.environ.get("EASYINCUS_PORT", "3329"))
+EASYINCUS_DIR = Path(get_primary_user()[1]) / "workspace" / "easyincus" / "easyincus-main"
+EASYINCUS_LEGACY_DIR = Path("/opt/easy-incus")
+EASYINCUS_UPSTREAM = f"http://127.0.0.1:{EASYINCUS_PORT}"
+EASYINCUS_PREFIX = "/easyincus"
 
 
 class _SelfcodeNoRedirect(urllib.request.HTTPRedirectHandler):
@@ -2269,10 +2269,10 @@ def _rewrite_vmmanager_body(content_type: str, raw: bytes, host: str | None = No
     return text.encode("utf-8") if text != original else raw
 
 
-_EASYLXD_URL_RE = re.compile(r'(["\'`])/(api/[^"\'`]*|favicon\.svg)')
+_EASYINCUS_URL_RE = re.compile(r'(["\'`])/(api/[^"\'`]*|favicon\.svg)')
 
 
-def _rewrite_easylxd_body(content_type: str, raw: bytes) -> bytes:
+def _rewrite_easyincus_body(content_type: str, raw: bytes) -> bytes:
     if not any(t in content_type for t in ("text/html", "javascript", "text/css")):
         return raw
     try:
@@ -2285,10 +2285,10 @@ def _rewrite_easylxd_body(content_type: str, raw: bytes) -> bytes:
             text, "#serverUpdateBtn { display:none !important; }"
         )
     text = text.replace(
-        "location.host}/ws/terminal?", f"location.host}}{EASYLXD_PREFIX}/ws/terminal?"
+        "location.host}/ws/terminal?", f"location.host}}{EASYINCUS_PREFIX}/ws/terminal?"
     )
-    text = _EASYLXD_URL_RE.sub(
-        lambda m: f"{m.group(1)}{EASYLXD_PREFIX}/{m.group(2)}", text
+    text = _EASYINCUS_URL_RE.sub(
+        lambda m: f"{m.group(1)}{EASYINCUS_PREFIX}/{m.group(2)}", text
     )
     return text.encode("utf-8") if text != original else raw
 
@@ -2418,41 +2418,41 @@ async def selfcode_websocket(websocket: WebSocket, ws_path: str):
 
 
 
-@app.get("/api/easylxd/status")
-async def easylxd_status():
+@app.get("/api/easyincus/status")
+async def easyincus_status():
     """インストール状態と、同一オリジンでの表示 URL を返す。"""
-    svc = await run_cmd("systemctl is-enabled easy-lxd 2>/dev/null", timeout=5)
+    svc = await run_cmd("systemctl is-enabled easy-incus 2>/dev/null", timeout=5)
     checks = await asyncio.gather(*[
         run_cmd(f"test -d {shlex.quote(str(path))}", timeout=5)
-        for path in (EASYLXD_DIR, EASYLXD_LEGACY_DIR)
+        for path in (EASYINCUS_DIR, EASYINCUS_LEGACY_DIR)
     ])
     installed = svc["returncode"] == 0 or any(r["returncode"] == 0 for r in checks)
     active = False
     if installed:
-        state = await run_cmd("systemctl is-active easy-lxd 2>/dev/null", timeout=5)
+        state = await run_cmd("systemctl is-active easy-incus 2>/dev/null", timeout=5)
         active = state["returncode"] == 0
     return {
         "installed": installed,
         "active": active,
-        "url": f"{EASYLXD_PREFIX}/" if installed else None,
+        "url": f"{EASYINCUS_PREFIX}/" if installed else None,
     }
 
 
-@app.get(EASYLXD_PREFIX)
-async def easylxd_root_redirect():
-    return RedirectResponse(url=f"{EASYLXD_PREFIX}/")
+@app.get(EASYINCUS_PREFIX)
+async def easyincus_root_redirect():
+    return RedirectResponse(url=f"{EASYINCUS_PREFIX}/")
 
 
 @app.api_route(
-    EASYLXD_PREFIX + "/{asset_path:path}",
+    EASYINCUS_PREFIX + "/{asset_path:path}",
     methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"],
 )
-async def easylxd_proxy(request: Request, asset_path: str):
-    """Easy LXD を debian-UI と同一オリジン・同一ポートで中継する。
+async def easyincus_proxy(request: Request, asset_path: str):
+    """Easy Incus を debian-UI と同一オリジン・同一ポートで中継する。
 
     /api/.../stream は SSE なのでストリーミングのまま転送する。
     """
-    target = f"{EASYLXD_UPSTREAM}/{asset_path}"
+    target = f"{EASYINCUS_UPSTREAM}/{asset_path}"
     if request.url.query:
         target += "?" + request.url.query
     body = await request.body()
@@ -2481,7 +2481,7 @@ async def easylxd_proxy(request: Request, asset_path: str):
         raw = exc.read()
         resp_headers = dict(exc.headers.items())
         content_type = _response_header(resp_headers, "Content-Type")
-        raw = _rewrite_easylxd_body(content_type, raw)
+        raw = _rewrite_easyincus_body(content_type, raw)
         out_headers = {
             k: v for k, v in resp_headers.items() if k.lower() not in excluded
         }
@@ -2491,7 +2491,7 @@ async def easylxd_proxy(request: Request, asset_path: str):
             media_type=content_type or None,
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Easy LXD に接続できません: {exc}")
+        raise HTTPException(status_code=502, detail=f"Easy Incus に接続できません: {exc}")
 
     resp_headers = dict(resp.headers.items())
     content_type = _response_header(resp_headers, "Content-Type")
@@ -2519,18 +2519,18 @@ async def easylxd_proxy(request: Request, asset_path: str):
 
     raw = resp.read()
     resp.close()
-    raw = _rewrite_easylxd_body(content_type, raw)
+    raw = _rewrite_easyincus_body(content_type, raw)
     return Response(
         content=raw, status_code=resp.status, headers=out_headers,
         media_type=content_type or None,
     )
 
 
-@app.websocket(EASYLXD_PREFIX + "/ws/{ws_path:path}")
-async def easylxd_websocket(websocket: WebSocket, ws_path: str):
-    """Easy LXD のターミナル WebSocket を同一オリジンで双方向中継する。"""
+@app.websocket(EASYINCUS_PREFIX + "/ws/{ws_path:path}")
+async def easyincus_websocket(websocket: WebSocket, ws_path: str):
+    """Easy Incus のターミナル WebSocket を同一オリジンで双方向中継する。"""
     await websocket.accept()
-    uri = f"ws://127.0.0.1:{EASYLXD_PORT}/ws/{ws_path}"
+    uri = f"ws://127.0.0.1:{EASYINCUS_PORT}/ws/{ws_path}"
     if websocket.url.query:
         uri += "?" + websocket.url.query
     cookie = websocket.headers.get("cookie")
@@ -2570,7 +2570,7 @@ async def easylxd_websocket(websocket: WebSocket, ws_path: str):
                 if not task.cancelled() and task.exception():
                     raise task.exception()
     except Exception as exc:
-        logging.warning("Easy LXD WebSocket relay: %s", exc)
+        logging.warning("Easy Incus WebSocket relay: %s", exc)
     finally:
         try:
             await websocket.close()
