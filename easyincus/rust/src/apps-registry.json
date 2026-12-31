@@ -1,0 +1,258 @@
+{
+  "selfnote": {
+    "label": "SelfNote",
+    "installDir": "/opt/selfnote",
+    "service": "selfnote",
+    "port": 3342,
+    "installCmds": [
+      "sudo bash -c \"$(curl -fsSL https://raw.githubusercontent.com/hirogura/selfnote/main/install-selfnote.sh)\""
+    ]
+  },
+  "selfrss": {
+    "label": "selfrss",
+    "installDir": "/opt/selfrss",
+    "service": "selfrss",
+    "port": 3347,
+    "installCmds": [
+      "rm -rf selfrss",
+      "git clone https://github.com/hirogura/selfrss.git",
+      "cd selfrss",
+      "sudo bash install-selfrss1.sh"
+    ]
+  },
+  "selfmark": {
+    "label": "selfmark",
+    "installDir": "${CONTAINER_DATA_DIR}/selfmark",
+    "service": "selfmark",
+    "port": 3356,
+    "installCmds": [
+      "curl -fsSL -o install-selfmark1.sh https://raw.githubusercontent.com/hirogura/selfmark/main/install-selfmark1.sh",
+      "sudo bash install-selfmark1.sh"
+    ]
+  },
+  "selfphoto": {
+    "label": "selfphoto",
+    "installDir": "/opt/selfphoto",
+    "service": "selfphoto-server",
+    "port": 3360,
+    "installCmds": [
+      "cd /opt",
+      "rm -rf selfphoto",
+      "git clone https://github.com/hirogura/selfphoto.git",
+      "cd selfphoto",
+      "sudo ./install.sh"
+    ]
+  },
+  "spw": {
+    "label": "SPW",
+    "installDir": "${CONTAINER_DATA_DIR}/spw",
+    "service": "spw",
+    "port": 3344,
+    "installCmds": [
+      "curl -fsSL https://raw.githubusercontent.com/hirogura/spw/main/install-spw.sh -o install-spw.sh",
+      "sudo bash install-spw.sh"
+    ]
+  },
+  "rclonegui": {
+    "label": "rcloneGUI",
+    "installDir": "/opt/rclonegui",
+    "service": "rclonegui",
+    "port": 3348,
+    "installCmds": [
+      "curl -fsSL https://raw.githubusercontent.com/hirogura/rclonegui/main/install-rclonegui.sh -o install-rclonegui.sh",
+      "sudo bash install-rclonegui.sh"
+    ]
+  },
+  "rsyncgui": {
+    "label": "rsyncGUI",
+    "installDir": "/opt/rsyncgui",
+    "service": "rsyncgui",
+    "port": 3326,
+    "installCmds": [
+      "curl -fsSL https://raw.githubusercontent.com/hirogura/rsyncgui/main/install-rsyncgui.sh | sudo bash"
+    ]
+  },
+  "taildropweb": {
+    "label": "Taildrop Web",
+    "installDir": "/opt/taildrop-web",
+    "service": "taildrop-web",
+    "port": 3349,
+    "installCmds": [
+      "sudo bash -c \"$(curl -fsSL https://raw.githubusercontent.com/hirogura/taildropweb/main/install-taildropweb.sh)\""
+    ]
+  },
+  "selfrdp": {
+    "label": "selfRDP",
+    "installDir": "/opt/selfrdp",
+    "service": "selfrdp",
+    "port": 3375,
+    "installCmds": [
+      "command -v git >/dev/null 2>&1 || (apt-get update && apt-get install -y git)",
+      "command -v curl >/dev/null 2>&1 || (apt-get update && apt-get install -y curl)",
+      "cd /opt",
+      "rm -rf selfrdp",
+      "git clone https://github.com/hirogura/selfrdp.git /opt/selfrdp",
+      "cd /opt/selfrdp",
+      "bash ./install-selfrdp.sh"
+    ]
+  },
+  "newsflow": {
+    "label": "News Flow",
+    "installDir": "/opt/newsflow",
+    "service": "newsflow",
+    "port": 3364,
+    "installCmds": [
+      "command -v curl >/dev/null 2>&1 || (apt-get update && apt-get install -y curl)",
+      "command -v git >/dev/null 2>&1 || (apt-get update && apt-get install -y git)",
+      "command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || { curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; apt-get install -y nodejs; }",
+      "node -v && npm -v",
+      "cd /opt",
+      "rm -rf newsflow",
+      "git clone https://github.com/hirogura/newsflow.git /opt/newsflow",
+      "cd /opt/newsflow",
+      "npm install",
+      "cat > /etc/systemd/system/newsflow.service <<EOF",
+      "[Unit]",
+      "Description=Newsflow digital signage (local news TTS)",
+      "After=network-online.target",
+      "Wants=network-online.target",
+      "[Service]",
+      "Type=simple",
+      "WorkingDirectory=/opt/newsflow",
+      "Environment=PORT=3364",
+      "ExecStart=/usr/bin/node /opt/newsflow/server.js",
+      "Restart=always",
+      "RestartSec=5",
+      "StandardOutput=journal",
+      "StandardError=journal",
+      "[Install]",
+      "WantedBy=multi-user.target",
+      "EOF",
+      "systemctl daemon-reload",
+      "systemctl enable --now newsflow",
+      "tailscale serve --bg --https=3364 http://127.0.0.1:3364",
+      "tailscale serve status"
+    ]
+  },
+  "selfocr": {
+    "label": "selfOCR",
+    "installDir": "/opt/selfocr",
+    "service": "selfocr",
+    "port": 3369,
+    "installCmds": [
+      "command -v git >/dev/null 2>&1 || (apt-get update && apt-get install -y git)",
+      "command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y python3)",
+      "python3 -c \"import ensurepip\" >/dev/null 2>&1 || (apt-get update && apt-get install -y python3-venv)",
+      "cd /opt",
+      "rm -rf selfocr",
+      "git clone https://github.com/hirogura/selfocr.git /opt/selfocr",
+      "cd /opt/selfocr",
+      "bash ./scripts/install.sh"
+    ]
+  },
+  "faceblur": {
+    "label": "faceblur",
+    "installDir": "/opt/faceblur",
+    "service": "faceblur",
+    "port": 3370,
+    "installCmds": [
+      "command -v git >/dev/null 2>&1 || (apt-get update && apt-get install -y git)",
+      "command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y python3)",
+      "command -v curl >/dev/null 2>&1 || (apt-get update && apt-get install -y curl)",
+      "python3 -c \"import ensurepip\" >/dev/null 2>&1 || (apt-get update && apt-get install -y python3-venv)",
+      "cd /opt",
+      "rm -rf faceblur",
+      "git clone https://github.com/hirogura/faceblur.git /opt/faceblur",
+      "cd /opt/faceblur",
+      "bash ./scripts/install.sh"
+    ]
+  },
+  "bgblur": {
+    "label": "bgblur",
+    "installDir": "/opt/bgblur",
+    "service": "bgblur",
+    "port": 3371,
+    "installCmds": [
+      "command -v git >/dev/null 2>&1 || (apt-get update && apt-get install -y git)",
+      "command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y python3)",
+      "command -v curl >/dev/null 2>&1 || (apt-get update && apt-get install -y curl)",
+      "python3 -c \"import ensurepip\" >/dev/null 2>&1 || (apt-get update && apt-get install -y python3-venv)",
+      "cd /opt",
+      "rm -rf bgblur",
+      "git clone https://github.com/hirogura/bgblur.git /opt/bgblur",
+      "cd /opt/bgblur",
+      "bash ./scripts/install.sh"
+    ]
+  },
+  "htmledit": {
+    "label": "htmledit",
+    "installDir": "/opt/htmledit",
+    "service": "htmledit",
+    "port": 3372,
+    "installCmds": [
+      "command -v git >/dev/null 2>&1 || (apt-get update && apt-get install -y git)",
+      "command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y python3)",
+      "command -v curl >/dev/null 2>&1 || (apt-get update && apt-get install -y curl)",
+      "python3 -c \"import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)\" || { apt-get update && apt-get install -y python3.11 || { echo \"htmledit は Python 3.11 以上が必要です (python3.11 を導入できませんでした)\" >&2; exit 1; }; mkdir -p /opt/htmledit-bin; ln -sf /usr/bin/python3.11 /opt/htmledit-bin/python3; export PATH=\"/opt/htmledit-bin:$PATH\"; }",
+      "cd /opt",
+      "rm -rf htmledit",
+      "git clone https://github.com/hirogura/htmledit.git /opt/htmledit",
+      "cd /opt/htmledit",
+      "bash ./deploy/install.sh"
+    ]
+  },
+  "honyaku": {
+    "label": "honyaku",
+    "installDir": "/opt/honyaku",
+    "service": "honyaku",
+    "port": 3374,
+    "installCmds": [
+      "command -v git >/dev/null 2>&1 || (apt-get update && apt-get install -y git)",
+      "command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y python3)",
+      "command -v curl >/dev/null 2>&1 || (apt-get update && apt-get install -y curl)",
+      "python3 -c \"import ensurepip\" >/dev/null 2>&1 || (apt-get update && apt-get install -y python3-venv)",
+      "cd /opt",
+      "rm -rf honyaku",
+      "git clone https://github.com/hirogura/honyaku.git /opt/honyaku",
+      "cd /opt/honyaku",
+      "python3 -m venv .venv",
+      ".venv/bin/pip install -r requirements.txt",
+      "cat > /etc/systemd/system/honyaku.service <<EOF",
+      "[Unit]",
+      "Description=honyaku",
+      "After=network.target",
+      "",
+      "[Service]",
+      "Type=simple",
+      "WorkingDirectory=/opt/honyaku",
+      "ExecStart=/opt/honyaku/run.sh",
+      "Restart=on-failure",
+      "",
+      "[Install]",
+      "WantedBy=multi-user.target",
+      "EOF",
+      "systemctl daemon-reload",
+      "systemctl enable --now honyaku.service",
+      "sleep 2",
+      "systemctl is-active --quiet honyaku.service || { journalctl -u honyaku.service --no-pager --lines=30 >&2 || true; echo \"honyaku.service が起動しません\" >&2; exit 1; }",
+      "command -v tailscale >/dev/null 2>&1 && tailscale serve --bg --yes --https=3374 \"http://127.0.0.1:3374\" >/dev/null || echo \"tailscale serve を設定できませんでした (後から手動で実行してください)\""
+    ]
+  },
+  "shoppinglist": {
+    "label": "shoppinglist",
+    "installDir": "/opt/shoppinglist",
+    "service": "shoppinglist",
+    "port": 3368,
+    "installCmds": [
+      "command -v git >/dev/null 2>&1 || (apt-get update && apt-get install -y git)",
+      "command -v curl >/dev/null 2>&1 || (apt-get update && apt-get install -y curl)",
+      "command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || { curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; apt-get install -y nodejs; }",
+      "node -v && npm -v",
+      "cd /opt",
+      "rm -rf shoppinglist",
+      "git clone https://github.com/hirogura/shoppinglist.git /opt/shoppinglist",
+      "cd /opt/shoppinglist",
+      "bash ./deploy/install.sh"
+    ]
+  }
+}

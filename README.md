@@ -1,6 +1,14 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.7.2.5**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.7.3.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.7.3.0 の主な変更点
+
+- selfcode / Easy Incus / selfEx のサーバーを Node.js から Rust に書き換えました (selfcode/rust/、easyincus/rust/、selfex/rust/)。フロント (public/ 等) は外置きでディスクから配信するため、フロント修正は再ビルド不要です。API・環境変数・apps.json / dtv.json の形式、selfEx の設定値 (server.js 生成物からの引き継ぎ) は互換で、Node / npm / node-pty が不要になりました。
+- Rust バイナリは musl 静的リンクにしました。glibc のバージョンに依存しない単一バイナリです。
+- install スクリプト3本 (selfcode / Easy Incus / selfEx) を Rust 版対応にしました。GitHub Releases の musl バイナリを優先取得し (現在のバージョンに対応するタグを先に試し、無ければ latest。sha256 ファイルも取得して検証し、不一致の場合はそのバイナリを使いません)、取得できない場合のみ cargo build にフォールバックします。取得先は DEBIANUI_RELEASE_REPO / DEBIANUI_RELEASE_TAG で上書きでき、上書き時はそのタグのみ試します。selfcode の monaco/xterm は npm レジストリの tarball を直接取得します。
+- sync スクリプト3本 (sync-selfcode.sh / sync-easyincus.sh / sync-selfex.sh) も同じ Release 優先取得 (sha256 検証付き) になりました。cargo / musl-gcc が無いPCでも各アプリの更新だけで Rust 版へ移行できます。既存インストールの systemd unit が Node 版 (ExecStart が node .../server.js) のままの場合、再起動前に Rust バイナリ起動へ自動で書き換えます (旧 unit は .bak-node にバックアップ。既に Rust 版の unit はそのままです)。
+- GitHub Actions ワークフロー (release-binaries) を追加しました。タグ push (v*) または手動実行で3アプリの musl バイナリをビルドして Release に添付します。
 
 ## v.7.2.5 の主な変更点
 

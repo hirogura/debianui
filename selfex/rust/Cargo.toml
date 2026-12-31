@@ -1,0 +1,25 @@
+[package]
+name = "selfex"
+version = "2.2.8"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws", "multipart"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+portable-pty = "0.9"
+futures-util = "0.3"
+base64 = "0.22"
+sha2 = "0.10"
+hmac = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+libc = "0.2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+mime_guess = "2"
+percent-encoding = "2"
+tower-http = { version = "0.6", features = ["fs", "cors"] }
+
+[profile.release]
+opt-level = 3

@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=__SELFCODE_DIR__
-ExecStart=/usr/bin/node __SELFCODE_DIR__/server.js
+ExecStart=__SELFCODE_DIR__/selfcode
 Restart=always
 RestartSec=3
 Environment=PORT=3339

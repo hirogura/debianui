@@ -4,18 +4,20 @@
 #
 # /etc/os-release の ID / ID_LIKE で OS を判別し、パッケージ導入方法を
 # 切り替える。
-#   - Arch 系 (CachyOS 等): pacman で依存パッケージ (curl git nodejs npm
-#     base-devel python3 pciutils usbutils jq tailscale incus dkms
-#     btrfs-progs) とカーネルヘッダを導入。Incus は pacman 版 (snap 不使用)
-#     のため incus.socket / incus.service 前提の systemd ユニットを生成する。
-#   - Debian / Ubuntu 系: apt-get で curl / Node.js (nodesource) /
-#     build-essential / pciutils を導入 (従来どおり)。
+#   - Arch 系 (CachyOS 等): pacman で依存パッケージ (curl git python3
+#     pciutils usbutils jq tailscale incus dkms btrfs-progs) と
+#     カーネルヘッダを導入。Incus は pacman 版 (snap 不使用) のため
+#     incus.socket / incus.service 前提の systemd ユニットを生成する。
+#   - Debian / Ubuntu 系: apt-get で curl / python3 / jq / pciutils を導入。
 #     Incus 本体は incus-setup.sh が判別する (Debian/Ubuntu: apt 版 / Arch: pacman 版)。
+#   - サーバーは Rust バイナリ (musl 静的リンク)。GitHub Releases から
+#     取得し (sha256 検証付き)、無ければ cargo build にフォールバックする。
+#     Node / npm 不要。
 # 共通:
 #   - Btrfs 環境では /opt/incus-pool・/opt/lxd-data を事前に独立サブボリューム
 #     として作成 (snapper のシステムスナップショットから除外するため。
 #     非Btrfs 環境や空でない既存ディレクトリでは通常ディレクトリのまま)。
-#   - tarball の正当性検証、node-pty のビルド確認を行う。
+#   - tarball の正当性検証を行う。apps.json / dtv.json は保持する。
 # ============================================================
 set -euo pipefail
 
@@ -43,6 +45,117 @@ LEGACY_LXD_DATA_DIR="/opt/lxd-data"
 PORT=3329
 REPO_URL="https://github.com/hirogura/easyincus"
 GIT_BRANCH="main"
+
+# ---- Rust バイナリ取得 ----
+# GitHub Releases の musl 静的バイナリを優先取得し (sha256 検証付き)、
+# 取得できない場合のみ同梱ソースから cargo build (musl 静的リンク) に
+# フォールバックする。Node / npm / node-pty は不要。
+# 取得タグは現在の debian-UI バージョンに対応するタグを先に試し、無ければ
+# latest を試す。DEBIANUI_RELEASE_REPO / DEBIANUI_RELEASE_TAG で取得先を
+# 上書きでき、上書き時はそのタグのみ試す (sync スクリプト側と揃えた環境変数)。
+DEBIANUI_VERSION="v7.3.0"
+RELEASE_REPO="${DEBIANUI_RELEASE_REPO:-hirogura/debianui}"
+RELEASE_TAG="${DEBIANUI_RELEASE_TAG:-}"
+maybe_sudo() {
+  if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
+}
+download_file() {
+  local url="$1" out="$2"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --connect-timeout 15 -o "$out" "$url"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$out" "$url"
+  else
+    echo "curl / wget が見つかりません。" >&2
+    return 1
+  fi
+}
+# 指定タグ (latest 可) の Release アセットを取得し、sha256 を検証して配置する。
+# 取得失敗・検証失敗の場合はそのバイナリを使わず 1 を返す。
+try_release_binary() {
+  local tag="$1" asset="$2" dest="$3"
+  local base tmpdir expected actual
+  if [ "$tag" = "latest" ]; then
+    base="https://github.com/${RELEASE_REPO}/releases/latest/download"
+  else
+    base="https://github.com/${RELEASE_REPO}/releases/download/${tag}"
+  fi
+  tmpdir=$(mktemp -d) || return 1
+  printf '[install] Rustバイナリを取得中: %s/%s\n' "$base" "$asset"
+  if ! download_file "${base}/${asset}" "$tmpdir/$asset" || [ ! -s "$tmpdir/$asset" ]; then
+    printf '[install] Releaseバイナリを取得できませんでした (%s)。\n' "$tag" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  if ! download_file "${base}/${asset}.sha256" "$tmpdir/${asset}.sha256" || [ ! -s "$tmpdir/${asset}.sha256" ]; then
+    printf '[install] sha256 ファイルを取得できませんでした (%s)。このバイナリは使いません。\n' "$tag" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  expected=$(awk 'NR == 1 { print tolower($1) }' "$tmpdir/${asset}.sha256") || expected=""
+  if ! printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$'; then
+    printf '[install] sha256 ファイルの形式が不正です (%s)。このバイナリは使いません。\n' "$tag" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  if ! command -v sha256sum >/dev/null 2>&1; then
+    printf '[install] sha256sum が見つからないため検証できません。このバイナリは使いません。\n' >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  actual=$(sha256sum "$tmpdir/$asset" | awk '{ print tolower($1) }') || actual=""
+  if [ "$actual" != "$expected" ]; then
+    printf '[install] sha256 が一致しません (%s)。このバイナリは使いません。\n' "$tag" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  if ! maybe_sudo install -m 0755 "$tmpdir/$asset" "$dest"; then
+    printf '[install] Releaseバイナリの配置に失敗しました: %s\n' "$dest" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  rm -rf "$tmpdir"
+  printf '[install] Releaseバイナリを配置しました (sha256 検証済み, %s): %s\n' "$tag" "$dest"
+  return 0
+}
+fetch_rust_binary() {
+  local asset="$1" dest="$2" rust_dir="$3" bin_name="$4"
+  local tags=()
+  if [ -n "$RELEASE_TAG" ]; then
+    tags=("$RELEASE_TAG")
+  else
+    tags=("$DEBIANUI_VERSION" "latest")
+  fi
+  local tag
+  for tag in "${tags[@]}"; do
+    if try_release_binary "$tag" "$asset" "$dest"; then
+      return 0
+    fi
+  done
+  printf '[install] Releaseバイナリを取得できなかったため、cargo build にフォールバックします\n'
+  [ -f "$rust_dir/Cargo.toml" ] || { echo "ERROR: Rustソースが見つかりません: $rust_dir" >&2; return 1; }
+  export PATH="$TARGET_HOME/.cargo/bin:$HOME/.cargo/bin:$PATH"
+  if ! command -v cargo >/dev/null 2>&1; then
+    printf '[install] cargo が無いため rustup をインストールします\n'
+    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+  if ! command -v musl-gcc >/dev/null 2>&1; then
+    printf '[install] musl-gcc をインストールします\n'
+    if command -v apt-get >/dev/null 2>&1; then
+      maybe_sudo apt-get install -y musl-tools
+    elif command -v pacman >/dev/null 2>&1; then
+      maybe_sudo pacman -S --needed --noconfirm musl
+    fi
+  fi
+  command -v musl-gcc >/dev/null 2>&1 || { echo "ERROR: musl-gcc が必要です (apt-get install musl-tools / pacman -S musl)" >&2; return 1; }
+  if [ "$(id -u)" -eq 0 ] && [ -n "${PRIMARY_USER:-}" ] && [ "$PRIMARY_USER" != "root" ] && [ -x "$TARGET_HOME/.cargo/bin/cargo" ]; then
+    runuser -u "$PRIMARY_USER" -- env HOME="$TARGET_HOME" PATH="$TARGET_HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" bash -c "cd '$rust_dir' && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl" || return 1
+  else
+    (cd "$rust_dir" && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl) || return 1
+  fi
+  maybe_sudo install -m 0755 "$rust_dir/target/x86_64-unknown-linux-musl/release/$bin_name" "$dest"
+}
 
 echo "=== Easy Incus UI Installer (GitHub版) ==="
 echo ""
@@ -92,10 +205,10 @@ if [ "$IS_ARCH" = true ]; then
     echo "ERROR: root 権限が必要です。sudo で実行してください。"
     exit 1
   fi
-  # incus 本体 / Node.js / ビルドツール / GPU・チューナー検出用 / Tailscale を一括導入。
+  # incus 本体 / GPU・チューナー検出用 / Tailscale を一括導入。
   echo "依存パッケージを確認・インストール中 (pacman)..."
   pacman -Sy --needed --noconfirm \
-    curl git nodejs npm base-devel python3 \
+    curl git python3 \
     pciutils usbutils jq procps-ng \
     tailscale incus dkms btrfs-progs \
     || { echo "ERROR: pacman での依存パッケージ導入に失敗しました"; exit 1; }
@@ -110,12 +223,6 @@ if [ "$IS_ARCH" = true ]; then
       || echo "WARNING: linux-headers を導入できませんでした (px4_drv の DKMS 時に手動導入してください)"
   fi
 
-  # --- Node.js / npm ---
-  command -v node &>/dev/null || { echo "ERROR: node が見つかりません (pacman の nodejs を確認してください)"; exit 1; }
-  command -v npm &>/dev/null || { echo "ERROR: npm が見つかりません (pacman の npm を確認してください)"; exit 1; }
-  NODE_PATH="$(command -v node)"
-  echo "Node: $(node -v) ($NODE_PATH)"
-  echo "npm: $(npm -v)"
 else
   # ------------------------------------------------------------
   # Ubuntu / Debian 系: apt-get で導入 (従来どおり)
@@ -126,40 +233,13 @@ else
     apt-get install -y curl
   fi
 
-  # --- Node.js ---
-  NODE_PATH=""
-  if command -v node &>/dev/null; then
-    NODE_PATH=$(command -v node)
-    echo "Node: $(node -v) ($NODE_PATH)"
-  else
-    for candidate in /usr/local/bin/node /usr/bin/node "$HOME/.nvm/versions/node"/*/bin/node /root/.nvm/versions/node/*/bin/node; do
-      if [ -x "$candidate" ]; then NODE_PATH="$candidate"; echo "Node (found): $NODE_PATH"; break; fi
-    done
-  fi
-  if [ -z "$NODE_PATH" ]; then
-    echo "Node.js が見つかりません。インストールします..."
-    curl -fsSL https://deb.nodesource.com/setup_lts.x | bash -
-    apt-get install -y nodejs
-    NODE_PATH=$(command -v node)
-  fi
-  if [[ "$NODE_PATH" == *"/.nvm/"* ]]; then
-    ln -sf "$NODE_PATH" /usr/local/bin/node
-    NODE_PATH=/usr/local/bin/node
-  fi
-  [ ! -x "$NODE_PATH" ] && { echo "ERROR: node のインストールに失敗"; exit 1; }
-
-  # --- npm ---
-  if ! command -v npm &>/dev/null; then
-    echo "npm が見つかりません。インストールします..."
-    apt-get install -y npm
-  fi
-  echo "npm: $(npm -v)"
-
-  # --- build tools for node-pty ---
-  if ! dpkg -s build-essential &>/dev/null 2>&1; then
-    echo "build-essential をインストール中..."
-    apt-get install -y build-essential python3
-  fi
+  # --- 基本パッケージ (curl は上で導入済み) ---
+  for pkg_cmd in python3 jq; do
+    if ! command -v "$pkg_cmd" &>/dev/null; then
+      echo "$pkg_cmd をインストールします..."
+      apt-get install -y "$pkg_cmd"
+    fi
+  done
 
   # --- pciutils ---
   if ! command -v lspci &>/dev/null; then
@@ -175,9 +255,9 @@ if ! tailscale status &>/dev/null; then
 fi
 
 # --- 既存停止 ---
-if pgrep -f "node.*easy-incus/server.js" &>/dev/null; then
+if pgrep -f "easy-incus/server.js|easyincus-main/easy-incus" &>/dev/null; then
   echo "既存の Easy Incus を停止します..."
-  pkill -f "node.*easy-incus/server.js" 2>/dev/null || true
+  pkill -f "easy-incus/server.js|easyincus-main/easy-incus" 2>/dev/null || true
   sleep 1
 fi
 
@@ -251,9 +331,9 @@ chmod -R 775 "$CTN_DATA_DIR"
 # --- ソースを配置 ---
 if [ -n "$LOCAL_SRC" ]; then
   echo "同梱ソースをコピー中..."
-  [ -f "$LOCAL_SRC/server.js" ] || { echo "ERROR: 同梱ソースが見つかりません: $LOCAL_SRC" >&2; exit 1; }
+  [ -f "$LOCAL_SRC/public/index.html" ] || { echo "ERROR: 同梱ソースが見つかりません: $LOCAL_SRC" >&2; exit 1; }
   mkdir -p "$INSTALL_DIR"
-  cp -a "$LOCAL_SRC/." "$INSTALL_DIR/"
+  tar -C "$LOCAL_SRC" --exclude=node_modules --exclude=rust/target --exclude=easy-incus --exclude=apps.json --exclude=dtv.json -cf - . | tar -C "$INSTALL_DIR" -xf -
   echo "同梱ソースのコピーが完了しました"
 else
   echo "GitHub からソースを取得中..."
@@ -262,20 +342,29 @@ else
   curl -fsSL -o "$TMP_TAR" "${REPO_URL}/archive/refs/heads/${GIT_BRANCH}.tar.gz"
   # 展開前に正規のアプリ内容か検証する
   # (リポジトリ未push時などの不完全な tarball による破壊を防ぐ)。
-  if ! tar -tzf "$TMP_TAR" | grep -q "server.js"; then
-    echo "ERROR: tarball に server.js が含まれていません。"
+  if ! tar -tzf "$TMP_TAR" | grep -q "public/index.html"; then
+    echo "ERROR: tarball に public/index.html が含まれていません。"
     echo "リポジトリ (${REPO_URL}) の push 状態を確認してください。"
     rm -f "$TMP_TAR"
     exit 1
   fi
   mkdir -p "$INSTALL_DIR"
+  # ランタイムデータ (apps.json / dtv.json) は tarball 側の内容で上書きしない
+  PRESERVE_DIR="$(mktemp -d)"
+  for f in apps.json dtv.json; do
+    [ -f "$INSTALL_DIR/$f" ] && cp -a "$INSTALL_DIR/$f" "$PRESERVE_DIR/$f"
+  done
   tar -xzf "$TMP_TAR" --strip-components=1 -C "$INSTALL_DIR"
+  for f in apps.json dtv.json; do
+    [ -f "$PRESERVE_DIR/$f" ] && cp -a "$PRESERVE_DIR/$f" "$INSTALL_DIR/$f"
+  done
+  rm -rf "$PRESERVE_DIR"
   rm -f "$TMP_TAR"
   echo "GitHub からの取得が完了しました"
 fi
 
 # --- 取得ファイルの確認 ---
-for f in server.js package.json public/index.html incus-setup.sh; do
+for f in public/index.html incus-setup.sh; do
   if [ ! -f "$INSTALL_DIR/$f" ]; then
     echo "ERROR: $INSTALL_DIR/$f が取得できませんでした。リポジトリの公開状態を確認してください。"
     exit 1
@@ -291,24 +380,10 @@ bash "$INSTALL_DIR/incus-setup.sh"
 command -v incus &>/dev/null || { echo "ERROR: Incus のセットアップに失敗しました (incus コマンドが見つかりません)"; exit 1; }
 echo "Incus: $(incus version 2>/dev/null || incus --version)"
 
-# --- npm パッケージ (WebSocket + PTY) ---
-echo "npm パッケージをインストール中..."
-cd "$INSTALL_DIR"
-npm install
-# npm 12+ では install scripts がデフォルトでブロックされるため、
-# node-pty (ターミナル用ネイティブモジュール) を明示的に承認してビルドする。
-# 承認状態は package.json の allowScripts に保存される。
-# (古い npm では install-scripts コマンドが無いため失敗しても無視する)
-npm install-scripts approve node-pty 2>/dev/null || true
-npm rebuild node-pty 2>/dev/null || npm install --build-from-source node-pty 2>/dev/null || true
-if [ ! -f "$INSTALL_DIR/node_modules/node-pty/build/Release/pty.node" ]; then
-  echo "ERROR: node-pty のネイティブビルドに失敗しました。"
-  echo "Ubuntu の場合: build-essential / python3 が導入されているか確認してください。"
-  echo "Arch 系の場合: base-devel / python3 が導入されているか確認してください。"
-  echo "手動ビルド: cd ${INSTALL_DIR} && npm install-scripts approve node-pty && npm rebuild node-pty"
-  exit 1
-fi
-echo "npm パッケージ インストール完了 (node-pty ビルド確認 OK)"
+# --- Rust バイナリ取得 (Release 優先、無ければ cargo build) ---
+fetch_rust_binary "easy-incus-x86_64-unknown-linux-musl" "$INSTALL_DIR/easy-incus" "$INSTALL_DIR/rust" "easy-incus" \
+  || { echo "ERROR: Rustバイナリの取得に失敗しました"; exit 1; }
+echo "Rustバイナリ配置完了: $INSTALL_DIR/easy-incus"
 
 # --- systemd ---
 # Arch 系 (CachyOS 等) / Debian 系 (apt) は incus が socket activation のため
@@ -323,7 +398,7 @@ After=${Incus_AFTER}
 
 [Service]
 Type=simple
-ExecStart=${NODE_PATH} ${INSTALL_DIR}/server.js
+ExecStart=${INSTALL_DIR}/easy-incus
 Restart=on-failure
 RestartSec=5
 
@@ -337,7 +412,7 @@ SVCEOF
 else
   echo ""
   echo "NOTE: root 権限がないため systemd サービスを作成できません。"
-  echo "手動起動: setsid ${NODE_PATH} ${INSTALL_DIR}/server.js </dev/null > /tmp/easy-incus.log 2>&1 &"
+  echo "手動起動: setsid ${INSTALL_DIR}/easy-incus </dev/null > /tmp/easy-incus.log 2>&1 &"
 fi
 
 # --- Tailscale Serve (debian-UI 経由では不要なためスキップ可) ---
@@ -376,7 +451,7 @@ fi
 
 echo ""
 echo "=== インストール完了 ==="
-echo "  Node:  ${NODE_PATH} ($(${NODE_PATH} -v))"
+echo "  Bin:   ${INSTALL_DIR}/easy-incus (Rust musl 静的バイナリ)"
 if [ "$SKIP_SERVE" = "1" ]; then
   echo "  URL:   debian-UI の EasyIncus メニュー (/easyincus/ プロキシ) から利用してください"
 elif [ -n "$TAILSCALE_DOMAIN" ]; then
