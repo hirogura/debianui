@@ -233,11 +233,60 @@ fi
 
 # --- 同梱アプリのソースをインストール先へ反映 ---
 # debian-UI を更新した際に同梱版も最新版になるようにする。未インストールならスキップ。
-for bundled_app in selfcode diskmanager selfex vmmanager easylxd selfrdp ventoyui; do
+# selfcode / Easy Incus / selfEx は未インストール判定 (インストール先の有無) を
+# 各 sync スクリプトと揃え、結果を __SERVUI_APP_SYNC__ マーカーでログに残す
+# (debian-UI の selfupdate ステータスが拾う)。sync に失敗しても本体
+# セットアップは失敗扱いにしない。
+# selfupdate 経由では main.py が本体更新成功後に3アプリを実行するため、
+# DEBIANUI_SKIP_BUNDLED_SYNC_APPS で指定されたアプリはここでは除く
+# (二重実行防止)。setup.sh 単体実行時は指定が無く、3アプリもここで sync する。
+for bundled_app in selfcode easyincus selfex diskmanager vmmanager selfrdp ventoyui; do
   sync_script="$APP_DIR/sync-${bundled_app}.sh"
-  if [[ -f "$sync_script" ]]; then
-    log "Syncing bundled ${bundled_app} source..."
-    bash "$sync_script" || warn "${bundled_app} の同期をスキップしました (未インストールなど)"
+  if [[ ! -f "$sync_script" ]]; then
+    continue
+  fi
+  case " ${DEBIANUI_SKIP_BUNDLED_SYNC_APPS:-} " in
+    *" ${bundled_app} "*)
+      log "Bundled ${bundled_app} sync は selfupdate 側で実行するためスキップします"
+      continue
+      ;;
+  esac
+  bundled_label="$bundled_app"
+  bundled_dest1=""
+  bundled_dest2=""
+  case "$bundled_app" in
+    selfcode)
+      bundled_label="selfcode"
+      bundled_dest1="$TARGET_HOME/workspace/selfcode/selfcode-main"
+      bundled_dest2="/opt/lxd-data/selfcode"
+      ;;
+    easyincus)
+      bundled_label="Easy Incus"
+      bundled_dest1="$TARGET_HOME/workspace/easyincus/easyincus-main"
+      bundled_dest2="/opt/easy-incus"
+      ;;
+    selfex)
+      bundled_label="selfEx"
+      bundled_dest1="$TARGET_HOME/workspace/selfex/selfex-main"
+      bundled_dest2="/opt/selfex"
+      ;;
+  esac
+  if [[ -n "$bundled_dest1" && ! -d "$bundled_dest1" && ! -d "$bundled_dest2" ]]; then
+    log "Bundled ${bundled_label} は未インストールのため同期をスキップします"
+    echo "__SERVUI_APP_SYNC__ ${bundled_app} skipped 未インストールのためスキップ"
+    continue
+  fi
+  log "Syncing bundled ${bundled_app} source..."
+  if bash "$sync_script"; then
+    if [[ -n "$bundled_dest1" ]]; then
+      echo "__SERVUI_APP_SYNC__ ${bundled_app} success 更新しました"
+    fi
+  else
+    bundled_rc=$?
+    warn "${bundled_app} の同期に失敗しました (exit ${bundled_rc})。本体セットアップは継続します"
+    if [[ -n "$bundled_dest1" ]]; then
+      echo "__SERVUI_APP_SYNC__ ${bundled_app} failed sync失敗 (exit ${bundled_rc})"
+    fi
   fi
 done
 

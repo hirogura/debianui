@@ -154,8 +154,8 @@ async function waitForDebianUI(timeoutMs = 60000) {
 }
 
 // アップデート完了後の自動連携: 再起動 → リフレッシュ → リロード
-async function autoRestartAndRefreshAfterUpdate() {
-  showStatus('アップデート完了！自動で「debian-UI再起動」を実行します...', 'success');
+async function autoRestartAndRefreshAfterUpdate(appSummary = '', hasAppFailure = false) {
+  showStatus(`アップデート完了！${appSummary}自動で「debian-UI再起動」を実行します...`, hasAppFailure ? 'error' : 'success');
   const ok = await restartDebianUI(true);
   if (!ok) {
     showStatus('自動再起動に失敗しました。サイドバーの「debian-UI再起動」を手動で実行してください', 'error');
@@ -192,7 +192,7 @@ async function rebootSystem() {
 let debianuiUpdateState = null; // { t, phase }
 
 async function updateDebianUI() {
-  if (!confirm('debian-UIを更新しますか？\nGitHubから最新版を取得してセットアップします。\n\n・完了まで数分かかる場合があります\n・完了後は自動で「debian-UI再起動」→「debian-UIリフレッシュ」を実行します')) return;
+  if (!confirm('debian-UIを更新しますか？\nGitHubから最新版を取得してセットアップします。\n\n・インストール済みの同梱アプリ (selfcode / Easy Incus / selfEx) も自動更新します\n・完了まで数分かかる場合があります\n・完了後は自動で「debian-UI再起動」→「debian-UIリフレッシュ」を実行します')) return;
 
   showStatus('アップデートを開始しています...', 'info');
   try {
@@ -223,8 +223,14 @@ function pollServuiUpdate() {
       if (!st || st.phase !== 'watching') return;
       if (data.done && !data.running) {
         st.phase = 'done';
+        // 同梱アプリの sync 結果 (更新済み / スキップ / 失敗) を完了表示に含める
+        const apps = Array.isArray(data.apps) ? data.apps : [];
+        const appStatusLabel = { success: '更新済み', skipped: 'スキップ (未インストール)', failed: '失敗' };
+        const appSummary = apps.length
+          ? `同梱アプリ: ${apps.map(a => `${a.label} ${appStatusLabel[a.status] || a.status}`).join(' / ')}。`
+          : '';
         // アップデート完了後は自動で再起動→リフレッシュを実行する
-        autoRestartAndRefreshAfterUpdate();
+        autoRestartAndRefreshAfterUpdate(appSummary, apps.some(a => a.status === 'failed'));
         return;
       }
       if (!data.running && !data.done) {

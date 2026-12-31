@@ -43,7 +43,7 @@ export PATH="$TARGET_HOME/.cargo/bin:$PATH"
 # 先に試し、無ければ latest を試す。DEBIANUI_RELEASE_REPO /
 # DEBIANUI_RELEASE_TAG で取得先を上書きでき、上書き時はそのタグのみ試す
 # (install スクリプト側と揃えた環境変数)。
-DEBIANUI_VERSION="v7.3.0"
+DEBIANUI_VERSION="v7.3.1"
 RELEASE_REPO="${DEBIANUI_RELEASE_REPO:-hirogura/debianui}"
 RELEASE_TAG="${DEBIANUI_RELEASE_TAG:-}"
 

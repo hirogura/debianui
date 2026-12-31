@@ -1,6 +1,11 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.7.3.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.7.3.1**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.7.3.1 の主な変更点
+
+- 本体アップデート (selfupdate) の完了後に、インストール済みの同梱3アプリ (selfcode / Easy Incus / selfEx) も自動で sync 更新するようになりました。未インストールのアプリはスキップし、sync に失敗しても本体アップデートは失敗扱いにせず、結果 (更新済み / スキップ / 失敗) をアップデートログとステータス (`/api/system/selfupdate/status` の `apps`) と完了表示で確認できます。同梱アプリの更新は本体再起動の前に完了します。
+- setup.sh 単体実行時の同梱アプリ同期でも Easy Incus が対象に入るようになりました (従来は旧名 easylxd のままだったため対象外でした)。selfupdate 経由では二重実行を避けるため setup.sh 側では3アプリを除き、本体更新後に実行します。
 
 ## v.7.3.0 の主な変更点
 

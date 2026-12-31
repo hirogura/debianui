@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.7.3.0")
+app = FastAPI(title="debian-UI", version="v.7.3.1")
 
 
 class CrossSiteGuardMiddleware:
@@ -8655,6 +8655,75 @@ else:
     SERVUI_UPDATE_LOG = f"/tmp/debianui-update-{os.getuid()}.log"
     SERVUI_UPDATE_PID = f"/tmp/debianui-update-{os.getuid()}.pid"
 
+# 本体アップデート後に自動更新する同梱アプリ。
+# インストール済み判定 (インストール先のどちらかが存在) は各 sync
+# スクリプト自身の判定に合わせる。未インストールはスキップし、sync に
+# 失敗しても本体アップデートは失敗扱いにしない (結果はログと
+# /api/system/selfupdate/status の apps に残す)。
+SERVUI_BUNDLED_APPS = (
+    # (key, label, sync スクリプト, インストール先 (プライマリユーザーホーム相対), 旧インストール先)
+    ("selfcode", "selfcode", "sync-selfcode.sh",
+     "workspace/selfcode/selfcode-main", "/opt/lxd-data/selfcode"),
+    ("easyincus", "Easy Incus", "sync-easyincus.sh",
+     "workspace/easyincus/easyincus-main", "/opt/easy-incus"),
+    ("selfex", "selfEx", "sync-selfex.sh",
+     "workspace/selfex/selfex-main", "/opt/selfex"),
+)
+
+_SERVUI_APP_SYNC_RE = re.compile(
+    r"^__SERVUI_APP_SYNC__ (\S+) (success|skipped|failed) ?(.*)$", re.MULTILINE
+)
+
+
+def _bundled_app_sync_bash() -> str:
+    """本体更新成功後に同梱3アプリを順に sync する bash スニペット。
+
+    debianui.service は User=root のため通常は root で実行され、unit
+    書き換え・サービス再起動を含む sync スクリプトを直接呼べる。非 root
+    で起動している場合のみ sudo -n 経由にする (対話プロンプトで
+    止まらないよう -n)。未インストールはスキップし、各アプリの失敗は
+    ここで吸収するため、このスニペット自体は常に成功で終わる。
+    本体 (debianui) の再起動はフロントエンドが完了後に行うため、sync は
+    本体再起動より前に完了し、競合しない。
+    """
+    prefix = "" if IS_ROOT else "sudo -n "
+    lines = [
+        'echo "[debian-UI update] bundled apps sync start $(date)"',
+        # sync スクリプトと同じ解決方法でプライマリユーザーのホームを
+        # 求める (root 実行時は $HOME が /root になるため)。
+        "_du_primary_user=$(getent passwd 1000 | cut -d: -f1 2>/dev/null || true)",
+        'if [ -z "$_du_primary_user" ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then _du_primary_user="$SUDO_USER"; fi',
+        'if [ -n "$_du_primary_user" ]; then _du_target_home=$(getent passwd "$_du_primary_user" | cut -d: -f6); else _du_target_home="$HOME"; fi',
+        '_du_app_dir="$_du_target_home/workspace/debianui/debianui-main"',
+        "sync_bundled_app() {",
+        '  _du_key="$1"; _du_label="$2"; _du_script="$3"; _du_dest1="$4"; _du_dest2="$5"',
+        '  if [ ! -d "$_du_dest1" ] && [ ! -d "$_du_dest2" ]; then',
+        '    echo "[bundled-app] $_du_label: skipped (未インストール)"',
+        '    echo "__SERVUI_APP_SYNC__ $_du_key skipped 未インストールのためスキップ"',
+        "    return 0",
+        "  fi",
+        '  echo "[bundled-app] $_du_label: sync start"',
+        f'  if {prefix}bash "$_du_script"; then',
+        '    echo "[bundled-app] $_du_label: success"',
+        '    echo "__SERVUI_APP_SYNC__ $_du_key success 更新しました"',
+        "  else",
+        "    _du_rc=$?",
+        '    echo "[bundled-app] $_du_label: failed (exit $_du_rc) 本体アップデートは継続します"',
+        '    echo "__SERVUI_APP_SYNC__ $_du_key failed sync失敗 (exit $_du_rc)"',
+        "  fi",
+        "  return 0",
+        "}",
+    ]
+    for key, label, script, dest_rel, legacy_dest in SERVUI_BUNDLED_APPS:
+        lines.append(
+            "sync_bundled_app "
+            + " ".join(shlex.quote(a) for a in (key, label))
+            + f' "$_du_app_dir/{script}" "$_du_target_home/{dest_rel}"'
+            + f" {shlex.quote(legacy_dest)}"
+        )
+    lines.append('echo "[debian-UI update] bundled apps sync done $(date)"')
+    return "\n".join(lines)
+
 
 @app.post("/api/system/selfupdate")
 async def system_selfupdate():
@@ -8662,7 +8731,11 @@ async def system_selfupdate():
 
     The updater runs independently of this server, so it always finishes
     even though the files being replaced belong to the running service.
-    完了後はフロントエンドが自動で再起動→リフレッシュを実行する。
+    本体更新 (setup.sh) 成功後に、インストール済みの同梱3アプリ
+    (selfcode / Easy Incus / selfEx) も順に sync 更新する。未インストール
+    はスキップし、sync 失敗でも本体アップデートは失敗扱いにしない。
+    完了後はフロントエンドが自動で再起動→リフレッシュを実行する
+    (同梱アプリの sync はその前に完了する)。
     """
     try:
         with open(SERVUI_UPDATE_PID, encoding="utf-8") as f:
@@ -8676,6 +8749,17 @@ async def system_selfupdate():
     except PermissionError:
         return {"success": False, "message": "アップデートが既に実行中です"}
 
+    # setup.sh 側の同梱 sync ループでは3アプリを除き (二重実行防止)、
+    # 本体更新成功後にここで順に実行する。setup.sh 単体実行時や旧版
+    # main.py からの更新時は、setup.sh 側で3アプリも sync される。
+    skip_apps = " ".join(key for key, *_ in SERVUI_BUNDLED_APPS)
+    if IS_ROOT:
+        setup_cmd = (f"DEBIANUI_SKIP_BUNDLED_SYNC_APPS='{skip_apps}' "
+                     "bash /tmp/debianui-update/setup.sh --no-restart")
+    else:
+        setup_cmd = (f"sudo -n env DEBIANUI_SKIP_BUNDLED_SYNC_APPS='{skip_apps}' "
+                     "bash /tmp/debianui-update/setup.sh --no-restart")
+
     script = "\n".join([
         "set -e",
         f"echo $$ > {SERVUI_UPDATE_PID}",
@@ -8684,7 +8768,8 @@ async def system_selfupdate():
         'echo "[debian-UI update] start $(date)"',
         "rm -rf /tmp/debianui-update",
         "git clone --depth 1 https://github.com/hirogura/debianui.git /tmp/debianui-update",
-        "bash /tmp/debianui-update/setup.sh --no-restart",
+        setup_cmd,
+        _bundled_app_sync_bash(),
         'echo "[debian-UI update] done $(date)"',
         "echo __SERVUI_UPDATE_DONE__",
     ]) + "\n"
@@ -8701,7 +8786,11 @@ async def system_selfupdate():
 
 @app.get("/api/system/selfupdate/status")
 async def system_selfupdate_status():
-    """Return current self-update progress (running flag + log tail)."""
+    """Return current self-update progress (running flag + log tail).
+
+    apps には同梱3アプリの sync 結果 (success / skipped / failed) を
+    ログのマーカーから拾って返す。マーカーが無い旧ログでは空になる。
+    """
     running = False
     try:
         with open(SERVUI_UPDATE_PID, encoding="utf-8") as f:
@@ -8713,6 +8802,7 @@ async def system_selfupdate_status():
 
     log_tail = ""
     done = False
+    content = ""
     try:
         with open(SERVUI_UPDATE_LOG, encoding="utf-8", errors="replace") as f:
             content = f.read()
@@ -8721,7 +8811,19 @@ async def system_selfupdate_status():
     except OSError:
         pass
 
-    return {"running": running, "done": done, "log": log_tail}
+    apps_by_key = {}
+    for m in _SERVUI_APP_SYNC_RE.finditer(content):
+        apps_by_key[m.group(1)] = {
+            "status": m.group(2),
+            "message": m.group(3).strip(),
+        }
+    apps = [
+        {"key": key, "label": label, **apps_by_key[key]}
+        for key, label, *_ in SERVUI_BUNDLED_APPS
+        if key in apps_by_key
+    ]
+
+    return {"running": running, "done": done, "log": log_tail, "apps": apps}
 
 
 @app.post("/api/system/reboot")
