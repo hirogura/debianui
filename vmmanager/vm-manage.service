@@ -7,7 +7,7 @@ Requires=libvirtd.service
 Type=simple
 User=root
 WorkingDirectory=__VMMANAGER_DIR__
-ExecStart=__VMMANAGER_DIR__/venv/bin/python __VMMANAGER_DIR__/app.py
+ExecStart=__VMMANAGER_DIR__/vmmanager
 Restart=on-failure
 RestartSec=5
 

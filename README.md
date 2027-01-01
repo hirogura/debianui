@@ -1,6 +1,13 @@
 # debian-UI
 
-Webベースのサーバー管理ツール (現在のバージョン: **v.7.3.1**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+Webベースのサーバー管理ツール (現在のバージョン: **v.7.4.0**)。Tailscale内のHTTPS経由でアクセス可能です。 [ubuntu-UI](https://github.com/hirogura/ubuntuui) (v6.7.0) を Debian 向けに移植したもので、連携アプリのソースをすべてこのリポジトリに同梱しています。
+
+## v.7.4.0 の主な変更点
+
+- VMmanager のサーバーを Flask (Python) から Rust に書き換えました (vmmanager/rust/)。フロント (templates / static / novnc) は外置きでディスクから配信するため、フロント修正は再ビルド不要です。libvirt 操作は virsh 経由で、API・環境変数は Python 版互換です。Python 版 (vmmanager/app.py) は残置しています。Debian 固有の挙動 (OVMF 記述子に acpi-s4 が無いため suspend-to-disk は無効、既定マシンタイプは QEMU の版に依存しない q35、SR-IOV ドライバ導入の apt / .deb / GRUB 経路) は Python 版に合わせています。
+- Rust バイナリは musl 静的リンクにしました。install-vmmanager.sh / sync-vmmanager.sh は GitHub Releases の musl バイナリを優先取得し (現在のバージョンに対応するタグを先に試し、無ければ latest。sha256 ファイルも取得して検証し、不一致の場合はそのバイナリを使いません)、取得できない場合のみ cargo build にフォールバックします。取得先は DEBIANUI_RELEASE_REPO / DEBIANUI_RELEASE_TAG で上書きでき、上書き時はそのタグのみ試します。Python venv / Flask の構築は不要になりました (websockify のみ外部コマンド)。既存インストールの systemd unit が Python 版 (ExecStart が venv/bin/python .../app.py) のままの場合、sync 時に Rust バイナリ起動へ自動で書き換えます (旧 unit は .bak-python にバックアップ)。
+- 本体アップデート (selfupdate) 後の同梱アプリ自動更新に VMmanager を追加し、同梱4アプリ (selfcode / Easy Incus / selfEx / VMmanager) になりました。setup.sh 単体実行時の同梱同期でも VMmanager の未インストール判定と結果マーカーが付きます。selfupdate 経由では二重実行を避けるため setup.sh 側では4アプリを除き、本体更新後に実行します。
+- GitHub Actions ワークフロー (release-binaries) のビルド対象に VMmanager を追加しました。
 
 ## v.7.3.1 の主な変更点
 

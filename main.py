@@ -46,7 +46,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="debian-UI", version="v.7.3.1")
+app = FastAPI(title="debian-UI", version="v.7.4.0")
 
 
 class CrossSiteGuardMiddleware:
@@ -8668,6 +8668,8 @@ SERVUI_BUNDLED_APPS = (
      "workspace/easyincus/easyincus-main", "/opt/easy-incus"),
     ("selfex", "selfEx", "sync-selfex.sh",
      "workspace/selfex/selfex-main", "/opt/selfex"),
+    ("vmmanager", "VMmanager", "sync-vmmanager.sh",
+     "workspace/vmmanager/vmmanager-main", "/opt/vm-manage"),
 )
 
 _SERVUI_APP_SYNC_RE = re.compile(
@@ -8676,7 +8678,7 @@ _SERVUI_APP_SYNC_RE = re.compile(
 
 
 def _bundled_app_sync_bash() -> str:
-    """本体更新成功後に同梱3アプリを順に sync する bash スニペット。
+    """本体更新成功後に同梱4アプリを順に sync する bash スニペット。
 
     debianui.service は User=root のため通常は root で実行され、unit
     書き換え・サービス再起動を含む sync スクリプトを直接呼べる。非 root
@@ -8731,8 +8733,8 @@ async def system_selfupdate():
 
     The updater runs independently of this server, so it always finishes
     even though the files being replaced belong to the running service.
-    本体更新 (setup.sh) 成功後に、インストール済みの同梱3アプリ
-    (selfcode / Easy Incus / selfEx) も順に sync 更新する。未インストール
+    本体更新 (setup.sh) 成功後に、インストール済みの同梱4アプリ
+    (selfcode / Easy Incus / selfEx / VMmanager) も順に sync 更新する。未インストール
     はスキップし、sync 失敗でも本体アップデートは失敗扱いにしない。
     完了後はフロントエンドが自動で再起動→リフレッシュを実行する
     (同梱アプリの sync はその前に完了する)。
@@ -8749,9 +8751,9 @@ async def system_selfupdate():
     except PermissionError:
         return {"success": False, "message": "アップデートが既に実行中です"}
 
-    # setup.sh 側の同梱 sync ループでは3アプリを除き (二重実行防止)、
+    # setup.sh 側の同梱 sync ループでは4アプリを除き (二重実行防止)、
     # 本体更新成功後にここで順に実行する。setup.sh 単体実行時や旧版
-    # main.py からの更新時は、setup.sh 側で3アプリも sync される。
+    # main.py からの更新時は、setup.sh 側で4アプリも sync される。
     skip_apps = " ".join(key for key, *_ in SERVUI_BUNDLED_APPS)
     if IS_ROOT:
         setup_cmd = (f"DEBIANUI_SKIP_BUNDLED_SYNC_APPS='{skip_apps}' "
@@ -8788,7 +8790,7 @@ async def system_selfupdate():
 async def system_selfupdate_status():
     """Return current self-update progress (running flag + log tail).
 
-    apps には同梱3アプリの sync 結果 (success / skipped / failed) を
+    apps には同梱4アプリの sync 結果 (success / skipped / failed) を
     ログのマーカーから拾って返す。マーカーが無い旧ログでは空になる。
     """
     running = False
