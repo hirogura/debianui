@@ -1,4 +1,4 @@
-# selfcode / Easy Incus / selfEx の musl 静的バイナリをビルドし、
+# selfcode / Easy Incus / selfEx / VMmanager の musl 静的バイナリをビルドし、
 # タグ push 時 (または手動実行でタグを指定したとき) に GitHub Release へ添付する。
 # install スクリプトはこの Release アセットをダウンロードして使う。
 name: release-binaries
@@ -32,6 +32,9 @@ jobs:
           - app: selfex
             dir: selfex/rust
             bin: selfex
+          - app: vmmanager
+            dir: vmmanager/rust
+            bin: vmmanager
     steps:
       - uses: actions/checkout@v4
       - name: Install musl tools
